@@ -38,6 +38,7 @@ namespace EventSlash
         private Camera _mainCam;
         private string _currentTopArcText;
         private string _currentBottomArcText;
+        private float _currentArcRadius;
 
         public void Initialize(Action onSelected)
         {
@@ -59,13 +60,21 @@ namespace EventSlash
             }
             if (rotatingRingGraphic == null) return;
 
-            if (_currentTopArcText == topArcText && _currentBottomArcText == bottomArcText && rotatingRingGraphic.childCount > 0)
+            float arcRadius = (ringRectTransform != null && ringRectTransform.sizeDelta.x > 0f)
+                ? ringRectTransform.sizeDelta.x * 0.342f
+                : 147.06f;
+
+            if (_currentTopArcText == topArcText &&
+                _currentBottomArcText == bottomArcText &&
+                Mathf.Abs(_currentArcRadius - arcRadius) < 0.5f &&
+                rotatingRingGraphic.childCount > 0)
             {
                 return;
             }
 
             _currentTopArcText = topArcText;
             _currentBottomArcText = bottomArcText;
+            _currentArcRadius = arcRadius;
             stationName = topArcText;
 
             Font font = null;
@@ -95,12 +104,12 @@ namespace EventSlash
                 }
             }
 
-            float arcRadius = (ringRectTransform != null && ringRectTransform.sizeDelta.x > 0f)
-                ? ringRectTransform.sizeDelta.x * 0.342f
-                : 147.06f;
+            int arcFontSize = (ringRectTransform != null && ringRectTransform.sizeDelta.x > 0f && ringRectTransform.sizeDelta.x <= 405f)
+                ? 22
+                : 24;
 
-            SpawnCurvedArcText(rotatingRingGraphic, "TopArc", topArcText, font, 24, arcRadius, 135f, -7.2f);
-            SpawnCurvedArcText(rotatingRingGraphic, "BottomArc", bottomArcText, font, 24, arcRadius, -45f, -7.2f);
+            SpawnCurvedArcText(rotatingRingGraphic, "TopArc", topArcText, font, arcFontSize, arcRadius, 135f, -7.2f);
+            SpawnCurvedArcText(rotatingRingGraphic, "BottomArc", bottomArcText, font, arcFontSize, arcRadius, -45f, -7.2f);
         }
 
         private static void SpawnCurvedArcText(

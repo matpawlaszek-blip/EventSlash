@@ -95,7 +95,11 @@ namespace EventSlash
 
         [Header("Game State")]
         public GameState currentState = GameState.MainMenu;
+        public bool isDuelMode;
+        public float duelMatchDuration = 90f;
         public int score;
+        public int scoreP1;
+        public int scoreP2;
         public int bestScore;
         public int lives;
 
@@ -109,6 +113,14 @@ namespace EventSlash
         public Text scoreText;
         public Text bestScoreHudText;
         public Text livesText;
+
+        [Header("1v1 Duel HUD Elements")]
+        public GameObject duelHudContainer;
+        public Text duelP1LabelText;
+        public Text duelP1ScoreText;
+        public Text duelP2LabelText;
+        public Text duelP2ScoreText;
+        public Text duelTimerText;
 
         [Header("Ninja Combo Banner Elements")]
         public RectTransform comboBannerRect;
@@ -172,6 +184,7 @@ namespace EventSlash
 
         [Header("Interactive 3D Fruit Selectors (Main Menu Only)")]
         public MenuFruitSelector liveModeSelector;
+        public MenuFruitSelector duelModeSelector;
         public MenuFruitSelector rawModeSelector;
 
         [Header("Navigation Buttons")]
@@ -184,6 +197,13 @@ namespace EventSlash
         private float _nextSpawnTimer;
         private float _lastSliceTime;
         private int _comboCount;
+        private float _duelTimeRemaining;
+        private float _lastSliceTimeP1;
+        private int _comboCountP1;
+        private float _scorePopTimerP1;
+        private float _lastSliceTimeP2;
+        private int _comboCountP2;
+        private float _scorePopTimerP2;
         private float _comboDisplayTimer;
         private float _comboTotalDuration = 1.15f;
         private Vector2 _comboBaseAnchoredPos = new Vector2(0f, 315f);
@@ -209,6 +229,7 @@ namespace EventSlash
         private static Sprite _pomegranateSplashSprite;
         private static Sprite _katanaSlashBeamSprite;
         private static Sprite _solidWhiteMaskSprite;
+        private static Sprite _duelNeonRingSprite;
         private GameObject _activeScreenSplashObj;
         private RectTransform _logoRootRect;
         private Image _logoKatanaBeamImg;
@@ -466,27 +487,62 @@ namespace EventSlash
                 if (hudMenuTxt != null) hudMenuTxt.text = "MENU [ESC]";
             }
 
-            if (pointsLabelText != null)
+            if (duelP1LabelText != null)
             {
-                pointsLabelText.text = IsEnglish ? "POINTS SCORED" : "ZDOBYTE PUNKTY";
+                duelP1LabelText.text = IsEnglish ? "PLAYER 1" : "GRACZ 1";
             }
-            if (gameOverTitleText != null)
+            if (duelP2LabelText != null)
             {
-                if (_lastGameOverWasBomb)
+                duelP2LabelText.text = IsEnglish ? "PLAYER 2" : "GRACZ 2";
+            }
+
+            if (isDuelMode)
+            {
+                if (pointsLabelText != null)
                 {
-                    gameOverTitleText.text = IsEnglish ? "BOMB EXPLOSION!" : "WYBUCH BOMBY!";
+                    pointsLabelText.text = IsEnglish ? "1 VS 1 FINAL SCORE" : "WYNIK POJEDYNKU 1 NA 1";
                 }
-                else
+                if (gameOverTitleText != null)
                 {
-                    gameOverTitleText.text = IsEnglish ? "GAME OVER" : "KONIEC GRY";
+                    if (scoreP1 > scoreP2)
+                        gameOverTitleText.text = IsEnglish ? "PLAYER 1 WINS!" : "WYGRYWA GRACZ 1!";
+                    else if (scoreP2 > scoreP1)
+                        gameOverTitleText.text = IsEnglish ? "PLAYER 2 WINS!" : "WYGRYWA GRACZ 2!";
+                    else
+                        gameOverTitleText.text = IsEnglish ? "IT'S A DRAW!" : "REMIS!";
+                }
+                if (gameOverBestText != null)
+                {
+                    gameOverBestText.text = IsEnglish
+                        ? $"P1: {scoreP1} PTS   •   P2: {scoreP2} PTS"
+                        : $"GRACZ 1: {scoreP1} PKT   •   GRACZ 2: {scoreP2} PKT";
                 }
             }
-            if (gameOverBestText != null)
+            else
             {
-                gameOverBestText.text = IsEnglish
-                    ? $"BEST SCORE: {bestScore}"
-                    : $"NAJLEPSZY WYNIK: {bestScore}";
+                if (pointsLabelText != null)
+                {
+                    pointsLabelText.text = IsEnglish ? "POINTS SCORED" : "ZDOBYTE PUNKTY";
+                }
+                if (gameOverTitleText != null)
+                {
+                    if (_lastGameOverWasBomb)
+                    {
+                        gameOverTitleText.text = IsEnglish ? "BOMB EXPLOSION!" : "WYBUCH BOMBY!";
+                    }
+                    else
+                    {
+                        gameOverTitleText.text = IsEnglish ? "GAME OVER" : "KONIEC GRY";
+                    }
+                }
+                if (gameOverBestText != null)
+                {
+                    gameOverBestText.text = IsEnglish
+                        ? $"BEST SCORE: {bestScore}"
+                        : $"NAJLEPSZY WYNIK: {bestScore}";
+                }
             }
+
             if (bestScoreHudText != null)
             {
                 bestScoreHudText.text = IsEnglish ? $"BEST: {bestScore}" : $"REKORD: {bestScore}";
@@ -509,6 +565,13 @@ namespace EventSlash
             {
                 string liveText = IsEnglish ? "LIVE CAMERA" : "KAMERA LIVE";
                 liveModeSelector.SetArcTexts(liveText, liveText);
+            }
+            if (duelModeSelector != null)
+            {
+                duelModeSelector.SetArcTexts(
+                    IsEnglish ? "1 VS 1 MODE" : "TRYB 1 NA 1",
+                    IsEnglish ? "2 PLAYERS" : "2 GRACZY"
+                );
             }
             if (rawModeSelector != null)
             {
@@ -653,6 +716,17 @@ namespace EventSlash
 
             if (currentState == GameState.Playing)
             {
+                if (isDuelMode)
+                {
+                    _duelTimeRemaining -= Time.deltaTime;
+                    if (_duelTimeRemaining <= 0f)
+                    {
+                        _duelTimeRemaining = 0f;
+                        TriggerDuelGameOver();
+                        return;
+                    }
+                }
+
                 // Pause wave timer while a Pomegranate Frenzy is actively being sliced
                 if (_activePomegranate == null || !_activePomegranate.IsInPomegranateFrenzy)
                 {
@@ -660,14 +734,16 @@ namespace EventSlash
                     if (_nextSpawnTimer <= 0f)
                     {
                         SpawnFruitWave();
-                        float difficultyFactor = Mathf.Clamp(1.0f - (score * 0.008f), 0.55f, 1.0f);
-                        float rateDiv = Mathf.Max(0.35f, spawnRateMultiplier);
+                        int effectiveScore = isDuelMode ? Mathf.Max(scoreP1, scoreP2) : score;
+                        float difficultyFactor = Mathf.Clamp(1.0f - (effectiveScore * 0.008f), 0.55f, 1.0f);
+                        float rateDiv = Mathf.Max(0.35f, spawnRateMultiplier) * (isDuelMode ? 1.15f : 1.0f);
                         _nextSpawnTimer = (UnityEngine.Random.Range(spawnIntervalMin, spawnIntervalMax) * difficultyFactor) / rateDiv;
                     }
                 }
 
                 UpdateCameraAndTimeEffects();
                 AnimateScorePop();
+                AnimateDuelScorePops();
                 AnimateComboBanner();
                 UpdateHUD();
             }
@@ -761,6 +837,39 @@ namespace EventSlash
             else
             {
                 scoreText.rectTransform.localScale = Vector3.one;
+            }
+        }
+
+        private void AnimateDuelScorePops()
+        {
+            if (duelP1ScoreText != null)
+            {
+                if (_scorePopTimerP1 > 0f)
+                {
+                    _scorePopTimerP1 -= Time.unscaledDeltaTime;
+                    float t = Mathf.Clamp01(_scorePopTimerP1 / 0.22f);
+                    float scale = 1.0f + 0.36f * Mathf.Sin(t * Mathf.PI);
+                    duelP1ScoreText.rectTransform.localScale = new Vector3(scale, scale, 1f);
+                }
+                else
+                {
+                    duelP1ScoreText.rectTransform.localScale = Vector3.one;
+                }
+            }
+
+            if (duelP2ScoreText != null)
+            {
+                if (_scorePopTimerP2 > 0f)
+                {
+                    _scorePopTimerP2 -= Time.unscaledDeltaTime;
+                    float t = Mathf.Clamp01(_scorePopTimerP2 / 0.22f);
+                    float scale = 1.0f + 0.36f * Mathf.Sin(t * Mathf.PI);
+                    duelP2ScoreText.rectTransform.localScale = new Vector3(scale, scale, 1f);
+                }
+                else
+                {
+                    duelP2ScoreText.rectTransform.localScale = Vector3.one;
+                }
             }
         }
 
@@ -863,6 +972,15 @@ namespace EventSlash
                 liveModeSelector.SetArcTexts(liveText, liveText);
                 liveModeSelector.Initialize(StartLiveCameraGame);
             }
+            if (duelModeSelector != null)
+            {
+                duelModeSelector.gameObject.SetActive(true);
+                duelModeSelector.SetArcTexts(
+                    IsEnglish ? "1 VS 1 MODE" : "TRYB 1 NA 1",
+                    IsEnglish ? "2 PLAYERS" : "2 GRACZY"
+                );
+                duelModeSelector.Initialize(StartDuel1v1Game);
+            }
             if (rawModeSelector != null)
             {
                 rawModeSelector.gameObject.SetActive(true);
@@ -879,6 +997,11 @@ namespace EventSlash
         public void StartLiveCameraGame()
         {
             StartGameplay(EventStreamMode.LiveCamera);
+        }
+
+        public void StartDuel1v1Game()
+        {
+            StartGameplay(EventStreamMode.Duel1v1);
         }
 
         public void StartTestRawRecordingGame()
@@ -905,11 +1028,13 @@ namespace EventSlash
                     SyncAllSettingsUI();
                     SelectSettingsTab(_activeSettingsTab);
                     if (liveModeSelector != null) liveModeSelector.Hide3DFruit();
+                    if (duelModeSelector != null) duelModeSelector.Hide3DFruit();
                     if (rawModeSelector != null) rawModeSelector.Hide3DFruit();
                 }
                 else
                 {
                     if (liveModeSelector != null) liveModeSelector.Show3DFruit();
+                    if (duelModeSelector != null) duelModeSelector.Show3DFruit();
                     if (rawModeSelector != null) rawModeSelector.Show3DFruit();
                 }
             }
@@ -924,6 +1049,7 @@ namespace EventSlash
             if (currentState == GameState.MainMenu)
             {
                 if (liveModeSelector != null) liveModeSelector.Show3DFruit();
+                if (duelModeSelector != null) duelModeSelector.Show3DFruit();
                 if (rawModeSelector != null) rawModeSelector.Show3DFruit();
             }
         }
@@ -934,9 +1060,19 @@ namespace EventSlash
             ResetTimeAndCameraImmediate();
             ClearActiveFruits();
             HideComboBannerImmediate();
+            isDuelMode = (mode == EventStreamMode.Duel1v1);
             score = 0;
+            scoreP1 = 0;
+            scoreP2 = 0;
             lives = maxLives;
             _comboCount = 0;
+            _comboCountP1 = 0;
+            _comboCountP2 = 0;
+            _lastSliceTimeP1 = 0f;
+            _lastSliceTimeP2 = 0f;
+            _scorePopTimerP1 = 0f;
+            _scorePopTimerP2 = 0f;
+            _duelTimeRemaining = duelMatchDuration;
             _comboDisplayTimer = 0f;
             _scorePopTimer = 0f;
             _wavesSinceLastBomb = 0;
@@ -946,6 +1082,7 @@ namespace EventSlash
             currentState = GameState.Playing;
 
             if (liveModeSelector != null) liveModeSelector.Hide3DFruit();
+            if (duelModeSelector != null) duelModeSelector.Hide3DFruit();
             if (rawModeSelector != null) rawModeSelector.Hide3DFruit();
 
             if (menuBackgroundCanvasObj != null) menuBackgroundCanvasObj.SetActive(false);
@@ -953,6 +1090,27 @@ namespace EventSlash
             if (settingsPopupPanel != null) settingsPopupPanel.SetActive(false);
             if (hudPanel != null) hudPanel.SetActive(true);
             if (gameOverPanel != null) gameOverPanel.SetActive(false);
+
+            if (hudPanel != null)
+            {
+                Transform soloScoreTr = hudPanel.transform.Find("NinjaScoreWidget");
+                if (soloScoreTr != null) soloScoreTr.gameObject.SetActive(!isDuelMode);
+
+                Transform soloLivesTr = hudPanel.transform.Find("NinjaLivesBrush");
+                if (soloLivesTr != null) soloLivesTr.gameObject.SetActive(!isDuelMode && livesEnabled);
+            }
+            if (duelHudContainer != null)
+            {
+                duelHudContainer.SetActive(isDuelMode);
+            }
+            if (duelP1LabelText != null)
+            {
+                duelP1LabelText.text = IsEnglish ? "PLAYER 1" : "GRACZ 1";
+            }
+            if (duelP2LabelText != null)
+            {
+                duelP2LabelText.text = IsEnglish ? "PLAYER 2" : "GRACZ 2";
+            }
 
             if (EventCameraManager.Instance != null)
             {
@@ -966,21 +1124,31 @@ namespace EventSlash
         {
             if (fruitTypes == null || fruitTypes.Count == 0) return;
 
-            int count = UnityEngine.Random.value < 0.35f ? 2 : 1;
-            if (score > 15 && UnityEngine.Random.value < 0.2f) count = 3;
+            int effectiveScore = isDuelMode ? Mathf.Max(scoreP1, scoreP2) : score;
+            int count;
+            if (isDuelMode)
+            {
+                count = UnityEngine.Random.value < 0.55f ? 3 : 2;
+                if (effectiveScore > 20 && UnityEngine.Random.value < 0.30f) count = 4;
+            }
+            else
+            {
+                count = UnityEngine.Random.value < 0.35f ? 2 : 1;
+                if (effectiveScore > 15 && UnityEngine.Random.value < 0.2f) count = 3;
+            }
 
             Camera cam = Camera.main;
             float halfWidth = 6.5f;
             if (cam != null && cam.orthographic)
             {
-                halfWidth = cam.orthographicSize * cam.aspect * 0.72f;
+                halfWidth = cam.orthographicSize * cam.aspect * (isDuelMode ? 0.78f : 0.72f);
             }
 
             for (int i = 0; i < count; i++)
             {
                 FruitDefinition def = fruitTypes[UnityEngine.Random.Range(0, fruitTypes.Count)];
                 if (def.wholePrefab == null) continue;
-                SpawnSingleProjectile(def, false, false, halfWidth, i * 0.45f);
+                SpawnSingleProjectile(def, false, false, halfWidth, i * 0.42f);
             }
 
             if (bombsEnabled)
@@ -995,16 +1163,19 @@ namespace EventSlash
                 }
             }
 
-            // Occasionally spawn the multi-slice Pomegranate (rare special event!)
-            _wavesSinceLastPomegranate++;
-            bool canSpawnPom = _activePomegranate == null &&
-                               pomegranateDefinition != null &&
-                               pomegranateDefinition.wholePrefab != null &&
-                               (_wavesSinceLastPomegranate >= 26 || (_wavesSinceLastPomegranate >= 15 && UnityEngine.Random.value < 0.06f));
-            if (canSpawnPom)
+            // Disable Pomegranate ("grapefruit" multi-slice screen-wide frenzy) in 1v1 Duel Mode
+            if (!isDuelMode)
             {
-                _wavesSinceLastPomegranate = 0;
-                SpawnSingleProjectile(pomegranateDefinition, false, true, halfWidth * 0.65f, 0.15f);
+                _wavesSinceLastPomegranate++;
+                bool canSpawnPom = _activePomegranate == null &&
+                                   pomegranateDefinition != null &&
+                                   pomegranateDefinition.wholePrefab != null &&
+                                   (_wavesSinceLastPomegranate >= 26 || (_wavesSinceLastPomegranate >= 15 && UnityEngine.Random.value < 0.06f));
+                if (canSpawnPom)
+                {
+                    _wavesSinceLastPomegranate = 0;
+                    SpawnSingleProjectile(pomegranateDefinition, false, true, halfWidth * 0.65f, 0.15f);
+                }
             }
 
             // Very rarely spawn the golden Dragonfruit thrown horizontally from the left or right side!
@@ -1112,11 +1283,84 @@ namespace EventSlash
             }
         }
 
-        public void OnFruitSliced(FruitItem fruit, Vector3 worldPos)
+        public void OnFruitSliced(FruitItem fruit, Vector3 worldPos, int slashingPlayerId = 0)
         {
             if (currentState != GameState.Playing) return;
 
             PlayFruitSlicedSfx();
+
+            if (isDuelMode)
+            {
+                int pid = slashingPlayerId == 2 ? 2 : (slashingPlayerId == 1 ? 1 : (worldPos.x >= 0f ? 2 : 1));
+                float nowDuel = Time.time;
+                int pCombo;
+                if (pid == 1)
+                {
+                    _comboCountP1 = (nowDuel - _lastSliceTimeP1 <= 0.48f) ? (_comboCountP1 + 1) : 1;
+                    _lastSliceTimeP1 = nowDuel;
+                    pCombo = _comboCountP1;
+                }
+                else
+                {
+                    _comboCountP2 = (nowDuel - _lastSliceTimeP2 <= 0.48f) ? (_comboCountP2 + 1) : 1;
+                    _lastSliceTimeP2 = nowDuel;
+                    pCombo = _comboCountP2;
+                }
+
+                int duelBonus = pCombo >= 2 ? pCombo : 1;
+                int duelGained = fruit.scorePoints * duelBonus;
+                if (pid == 1)
+                {
+                    scoreP1 += duelGained;
+                    _scorePopTimerP1 = 0.22f;
+                }
+                else
+                {
+                    scoreP2 += duelGained;
+                    _scorePopTimerP2 = 0.22f;
+                }
+
+                string pLabel = pid == 1
+                    ? (IsEnglish ? "PLAYER 1" : "GRACZ 1")
+                    : (IsEnglish ? "PLAYER 2" : "GRACZ 2");
+                Color pHeaderCol = pid == 1
+                    ? new Color(0.25f, 0.96f, 1.0f)
+                    : new Color(1.0f, 0.60f, 0.18f);
+
+                if (pCombo >= 2)
+                {
+                    ShowNinjaCallout(
+                        pLabel,
+                        IsEnglish ? $"COMBO x{pCombo}!   +{duelGained} PTS" : $"KOMBO x{pCombo}!   +{duelGained} PKT",
+                        pHeaderCol,
+                        new Color(1.0f, 0.92f, 0.24f),
+                        1.10f
+                    );
+                }
+                else if (fruit.isDragonfruit || fruit.isBonusOutlined)
+                {
+                    ShowNinjaCallout(
+                        pLabel,
+                        $"+{duelGained}   {GetLocalizedFruitName(fruit.fruitName)}",
+                        pHeaderCol,
+                        new Color(1.0f, 0.96f, 0.42f),
+                        1.10f
+                    );
+                }
+                else
+                {
+                    ShowNinjaCallout(
+                        pLabel,
+                        $"+{duelGained}   {GetLocalizedFruitName(fruit.fruitName)}",
+                        pHeaderCol,
+                        Color.white,
+                        0.80f
+                    );
+                }
+
+                UpdateHUD();
+                return;
+            }
 
             float now = Time.time;
             if (now - _lastSliceTime <= 0.48f)
@@ -1273,9 +1517,45 @@ namespace EventSlash
             UpdateHUD();
         }
 
-        public void OnBombSliced(FruitItem bomb, Vector3 worldPos)
+        public void OnBombSliced(FruitItem bomb, Vector3 worldPos, int slashingPlayerId = 0)
         {
             if (currentState != GameState.Playing) return;
+
+            if (isDuelMode)
+            {
+                int pid = slashingPlayerId == 2 ? 2 : (slashingPlayerId == 1 ? 1 : (worldPos.x >= 0f ? 2 : 1));
+                if (pid == 1)
+                {
+                    scoreP1 = Mathf.Max(0, scoreP1 - 10);
+                    _comboCountP1 = 0;
+                    _scorePopTimerP1 = 0.25f;
+                }
+                else
+                {
+                    scoreP2 = Mathf.Max(0, scoreP2 - 10);
+                    _comboCountP2 = 0;
+                    _scorePopTimerP2 = 0.25f;
+                }
+
+                _camShakeTimer = 0.32f;
+                _camShakeIntensity = 0.42f;
+
+                string pName = pid == 1
+                    ? (IsEnglish ? "PLAYER 1" : "GRACZ 1")
+                    : (IsEnglish ? "PLAYER 2" : "GRACZ 2");
+
+                ShowNinjaCallout(
+                    IsEnglish ? $"{pName} HIT A BOMB!" : $"{pName} TRAFIŁ BOMBĘ!",
+                    IsEnglish ? "-10 PTS!" : "-10 PKT!",
+                    new Color(1.0f, 0.24f, 0.18f),
+                    new Color(1.0f, 0.78f, 0.22f),
+                    1.25f
+                );
+
+                UpdateHUD();
+                return;
+            }
+
             ResetTimeAndCameraImmediate();
             _lastGameOverWasBomb = true;
             TriggerGameOver(IsEnglish ? "BOMB EXPLOSION!" : "WYBUCH BOMBY!");
@@ -1285,8 +1565,8 @@ namespace EventSlash
         {
             if (currentState != GameState.Playing) return;
 
-            // If hearts/lives are disabled via the checkbox in Settings, falling fruits never deduct lives or end the game!
-            if (!livesEnabled) return;
+            // In 1v1 Duel Mode (or when lives are disabled), falling fruits never deduct lives or end the game
+            if (isDuelMode || !livesEnabled) return;
 
             lives--;
             ShowNinjaCallout(
@@ -1321,14 +1601,22 @@ namespace EventSlash
             }
 
             if (liveModeSelector != null) liveModeSelector.Hide3DFruit();
+            if (duelModeSelector != null) duelModeSelector.Hide3DFruit();
             if (rawModeSelector != null) rawModeSelector.Hide3DFruit();
 
             if (hudPanel != null) hudPanel.SetActive(false);
             if (gameOverPanel != null) gameOverPanel.SetActive(true);
 
+            if (gameOverPanel != null)
+            {
+                Transform melonTr = gameOverPanel.transform.Find("DojoSummaryBoard/GameOverMelonIcon");
+                if (melonTr != null) melonTr.gameObject.SetActive(true);
+            }
+
             if (gameOverTitleText != null)
             {
                 gameOverTitleText.text = titleReason;
+                gameOverTitleText.color = new Color(1.0f, 0.34f, 0.24f);
             }
             if (pointsLabelText != null)
             {
@@ -1336,6 +1624,10 @@ namespace EventSlash
             }
             if (gameOverScoreText != null)
             {
+                gameOverScoreText.fontSize = 108;
+                gameOverScoreText.alignment = TextAnchor.MiddleLeft;
+                gameOverScoreText.rectTransform.anchoredPosition = new Vector2(140f, 5f);
+                gameOverScoreText.rectTransform.sizeDelta = new Vector2(340f, 120f);
                 gameOverScoreText.text = $"{score}";
             }
             if (gameOverBestText != null)
@@ -1346,8 +1638,108 @@ namespace EventSlash
             }
         }
 
+        private void TriggerDuelGameOver()
+        {
+            currentState = GameState.GameOver;
+            StopMenuMusic();
+            PlayLossCricketsSfx();
+            ResetTimeAndCameraImmediate();
+            ClearActiveFruits();
+            HideComboBannerImmediate();
+
+            if (EventCameraManager.Instance != null)
+            {
+                EventCameraManager.Instance.StopStream();
+            }
+
+            if (liveModeSelector != null) liveModeSelector.Hide3DFruit();
+            if (duelModeSelector != null) duelModeSelector.Hide3DFruit();
+            if (rawModeSelector != null) rawModeSelector.Hide3DFruit();
+
+            if (hudPanel != null) hudPanel.SetActive(false);
+            if (gameOverPanel != null) gameOverPanel.SetActive(true);
+
+            if (gameOverPanel != null)
+            {
+                Transform melonTr = gameOverPanel.transform.Find("DojoSummaryBoard/GameOverMelonIcon");
+                if (melonTr != null) melonTr.gameObject.SetActive(false);
+            }
+
+            if (gameOverTitleText != null)
+            {
+                if (scoreP1 > scoreP2)
+                {
+                    gameOverTitleText.text = IsEnglish ? "PLAYER 1 WINS!" : "WYGRYWA GRACZ 1!";
+                    gameOverTitleText.color = new Color(0.25f, 0.96f, 1.0f);
+                }
+                else if (scoreP2 > scoreP1)
+                {
+                    gameOverTitleText.text = IsEnglish ? "PLAYER 2 WINS!" : "WYGRYWA GRACZ 2!";
+                    gameOverTitleText.color = new Color(1.0f, 0.65f, 0.18f);
+                }
+                else
+                {
+                    gameOverTitleText.text = IsEnglish ? "IT'S A DRAW!" : "REMIS!";
+                    gameOverTitleText.color = new Color(1.0f, 0.88f, 0.28f);
+                }
+            }
+
+            if (pointsLabelText != null)
+            {
+                pointsLabelText.text = IsEnglish ? "1 VS 1 FINAL SCORE" : "WYNIK POJEDYNKU 1 NA 1";
+            }
+
+            if (gameOverScoreText != null)
+            {
+                gameOverScoreText.fontSize = 86;
+                gameOverScoreText.alignment = TextAnchor.MiddleCenter;
+                gameOverScoreText.rectTransform.anchoredPosition = new Vector2(0f, 5f);
+                gameOverScoreText.rectTransform.sizeDelta = new Vector2(680f, 120f);
+                gameOverScoreText.text = $"<color=#40FAFF>{scoreP1}</color>  :  <color=#FF962E>{scoreP2}</color>";
+            }
+
+            if (gameOverBestText != null)
+            {
+                gameOverBestText.text = IsEnglish
+                    ? $"P1: {scoreP1} PTS   •   P2: {scoreP2} PTS"
+                    : $"GRACZ 1: {scoreP1} PKT   •   GRACZ 2: {scoreP2} PKT";
+            }
+        }
+
         private void UpdateHUD()
         {
+            if (isDuelMode)
+            {
+                if (duelHudContainer != null && !duelHudContainer.activeSelf)
+                {
+                    duelHudContainer.SetActive(true);
+                }
+                if (duelP1ScoreText != null)
+                {
+                    duelP1ScoreText.text = $"{scoreP1}";
+                }
+                if (duelP2ScoreText != null)
+                {
+                    duelP2ScoreText.text = $"{scoreP2}";
+                }
+                if (duelTimerText != null)
+                {
+                    int totalSec = Mathf.CeilToInt(Mathf.Max(0f, _duelTimeRemaining));
+                    int mins = totalSec / 60;
+                    int secs = totalSec % 60;
+                    duelTimerText.text = $"{mins:00}:{secs:00}";
+                    duelTimerText.color = totalSec <= 10
+                        ? new Color(1.0f, 0.32f, 0.24f)
+                        : new Color(1.0f, 0.94f, 0.72f);
+                }
+                return;
+            }
+
+            if (duelHudContainer != null && duelHudContainer.activeSelf)
+            {
+                duelHudContainer.SetActive(false);
+            }
+
             if (scoreText != null)
             {
                 scoreText.text = $"{score}";
@@ -2033,11 +2425,13 @@ namespace EventSlash
             }
 
             UpgradeMainMenuLogoRuntime();
+            EnsureDuelMenuAndHudRuntime();
 
             MenuFruitSelector[] selectors = FindObjectsByType<MenuFruitSelector>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             foreach (MenuFruitSelector sel in selectors)
             {
                 if (sel.name == "Ring_LiveMode") liveModeSelector = sel;
+                else if (sel.name == "Ring_Duel1v1Mode") duelModeSelector = sel;
                 else if (sel.name == "Ring_OfflineRawMode") rawModeSelector = sel;
             }
 
@@ -2113,7 +2507,18 @@ namespace EventSlash
                     case "MenuStatusText": menuStatusText = t; break;
                     case "ComboHeaderText": comboHeaderText = t; break;
                     case "ComboPopupText": comboPopupText = t; break;
+                    case "DuelP1LabelText": duelP1LabelText = t; break;
+                    case "DuelP1ScoreText": duelP1ScoreText = t; break;
+                    case "DuelP2LabelText": duelP2LabelText = t; break;
+                    case "DuelP2ScoreText": duelP2ScoreText = t; break;
+                    case "DuelTimerText": duelTimerText = t; break;
                 }
+            }
+
+            if (hudPanel != null && duelHudContainer == null)
+            {
+                Transform dc = hudPanel.transform.Find("DuelHudContainer");
+                if (dc != null) duelHudContainer = dc.gameObject;
             }
 
             if (settingsPopupPanel != null)
@@ -3088,6 +3493,360 @@ namespace EventSlash
             // 5. Crisp Glowing Katana Blade Streak passing cleanly through the gap between the top and bottom halves
             _logoKatanaBeamImg = CreateLogoImage(slashContainer.transform, "KatanaSlashBeam", katanaSprite,
                 Color.white, new Vector2(0f, 0f), new Vector2(620f, 32f), 0f);
+        }
+
+        private void EnsureDuelMenuAndHudRuntime()
+        {
+            Font font = menuProfileBestText != null ? menuProfileBestText.font : null;
+            if (font == null && scoreText != null) font = scoreText.font;
+            if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+            // 1. Upgrade Main Menu to 3 Mode Rings: Live Camera (Left), 1v1 Mode (Center), Offline Mode (Right)
+            if (menuPanel != null)
+            {
+                Transform liveTr = menuPanel.transform.Find("Ring_LiveMode");
+                Transform rawTr = menuPanel.transform.Find("Ring_OfflineRawMode");
+                Transform duelTr = menuPanel.transform.Find("Ring_Duel1v1Mode");
+
+                if (liveTr != null)
+                {
+                    RectTransform liveRt = liveTr.GetComponent<RectTransform>();
+                    if (liveRt != null)
+                    {
+                        liveRt.anchoredPosition = new Vector2(-540f, -30f);
+                        liveRt.sizeDelta = new Vector2(390f, 390f);
+                    }
+                    MenuFruitSelector liveSel = liveTr.GetComponent<MenuFruitSelector>();
+                    if (liveSel != null)
+                    {
+                        liveSel.fruitScale = 1.62f;
+                        liveSel.viewportSliceRadius = 0.095f;
+                    }
+                }
+
+                if (rawTr != null)
+                {
+                    RectTransform rawRt = rawTr.GetComponent<RectTransform>();
+                    if (rawRt != null)
+                    {
+                        rawRt.anchoredPosition = new Vector2(540f, -30f);
+                        rawRt.sizeDelta = new Vector2(390f, 390f);
+                    }
+                    MenuFruitSelector rawSel = rawTr.GetComponent<MenuFruitSelector>();
+                    if (rawSel != null)
+                    {
+                        rawSel.fruitScale = 1.78f;
+                        rawSel.viewportSliceRadius = 0.095f;
+                    }
+                }
+
+                if (duelTr == null)
+                {
+                    FruitDefinition duelFruit = null;
+                    if (fruitTypes != null)
+                    {
+                        foreach (FruitDefinition fd in fruitTypes)
+                        {
+                            if (fd != null && fd.wholePrefab != null && !string.IsNullOrEmpty(fd.name))
+                            {
+                                string upper = fd.name.Trim().ToUpperInvariant();
+                                if (upper == "TRUSKAWKA" || upper == "STRAWBERRY")
+                                {
+                                    duelFruit = fd;
+                                    break;
+                                }
+                                if (duelFruit == null && (upper == "JABŁKO" || upper == "JABLKO" || upper == "APPLE"))
+                                {
+                                    duelFruit = fd;
+                                }
+                            }
+                        }
+                        if (duelFruit == null && fruitTypes.Count > 0)
+                        {
+                            duelFruit = fruitTypes[0];
+                        }
+                    }
+
+                    GameObject container = new GameObject("Ring_Duel1v1Mode");
+                    container.transform.SetParent(menuPanel.transform, false);
+                    if (rawTr != null)
+                    {
+                        container.transform.SetSiblingIndex(rawTr.GetSiblingIndex());
+                    }
+
+                    RectTransform rt = container.AddComponent<RectTransform>();
+                    rt.anchorMin = new Vector2(0.5f, 0.5f);
+                    rt.anchorMax = new Vector2(0.5f, 0.5f);
+                    rt.pivot = new Vector2(0.5f, 0.5f);
+                    rt.anchoredPosition = new Vector2(0f, -20f);
+                    rt.sizeDelta = new Vector2(400f, 400f);
+
+                    Image hitImg = container.AddComponent<Image>();
+                    hitImg.color = new Color(0f, 0f, 0f, 0.005f);
+                    hitImg.raycastTarget = true;
+
+                    GameObject ringVis = new GameObject("RotatingRingVisual");
+                    ringVis.transform.SetParent(container.transform, false);
+                    RectTransform ringVisRt = ringVis.AddComponent<RectTransform>();
+                    ringVisRt.anchorMin = Vector2.zero;
+                    ringVisRt.anchorMax = Vector2.one;
+                    ringVisRt.offsetMin = Vector2.zero;
+                    ringVisRt.offsetMax = Vector2.zero;
+
+                    Image ringImg = ringVis.AddComponent<Image>();
+                    ringImg.sprite = GetOrCreateDuelNeonRingSprite();
+                    ringImg.color = Color.white;
+                    ringImg.raycastTarget = false;
+
+                    MenuFruitSelector duelSel = container.AddComponent<MenuFruitSelector>();
+                    duelSel.ringRectTransform = rt;
+                    duelSel.rotatingRingGraphic = ringVisRt;
+                    duelSel.stationName = IsEnglish ? "1 VS 1 MODE" : "TRYB 1 NA 1";
+                    if (duelFruit != null)
+                    {
+                        duelSel.wholeFruitPrefab = duelFruit.wholePrefab;
+                        duelSel.halfAPrefab = duelFruit.halfAPrefab;
+                        duelSel.halfBPrefab = duelFruit.halfBPrefab;
+                        duelSel.juiceColor = duelFruit.juiceColor;
+                    }
+                    duelSel.fruitScale = 1.80f;
+                    duelSel.ringRotateSpeed = -22f;
+                    duelSel.viewportSliceRadius = 0.095f;
+                    duelSel.SetArcTexts(
+                        IsEnglish ? "1 VS 1 MODE" : "TRYB 1 NA 1",
+                        IsEnglish ? "2 PLAYERS" : "2 GRACZY"
+                    );
+
+                    duelModeSelector = duelSel;
+                }
+            }
+
+            // 2. Move MENU [ESC] button to Bottom-Right and create 1v1 Top-Corner Score Widgets
+            if (hudPanel != null)
+            {
+                Transform escBtnTr = hudPanel.transform.Find("Btn_HudBackToMenu");
+                if (escBtnTr != null)
+                {
+                    RectTransform escRt = escBtnTr.GetComponent<RectTransform>();
+                    if (escRt != null)
+                    {
+                        escRt.anchoredPosition = new Vector2(825f, -465f);
+                    }
+                }
+
+                Transform soloLivesTr = hudPanel.transform.Find("NinjaLivesBrush");
+                if (soloLivesTr != null)
+                {
+                    RectTransform livesRt = soloLivesTr.GetComponent<RectTransform>();
+                    if (livesRt != null)
+                    {
+                        livesRt.anchoredPosition = new Vector2(745f, 455f);
+                    }
+                }
+
+                Transform existingDuelHud = hudPanel.transform.Find("DuelHudContainer");
+                if (existingDuelHud == null)
+                {
+                    Sprite inkBrushSprite = null;
+                    Sprite melonIconSprite = null;
+                    Sprite woodBannerSprite = null;
+
+                    Transform soloScoreWidget = hudPanel.transform.Find("NinjaScoreWidget");
+                    if (soloScoreWidget != null && soloScoreWidget.GetComponent<Image>() != null)
+                    {
+                        inkBrushSprite = soloScoreWidget.GetComponent<Image>().sprite;
+                    }
+                    Transform soloMelon = hudPanel.transform.Find("NinjaScoreWidget/WatermelonScoreIcon");
+                    if (soloMelon != null && soloMelon.GetComponent<Image>() != null)
+                    {
+                        melonIconSprite = soloMelon.GetComponent<Image>().sprite;
+                    }
+                    if (escBtnTr != null && escBtnTr.GetComponent<Image>() != null)
+                    {
+                        woodBannerSprite = escBtnTr.GetComponent<Image>().sprite;
+                    }
+
+                    duelHudContainer = CreateRuntimeContainer(hudPanel.transform, "DuelHudContainer");
+                    if (escBtnTr != null)
+                    {
+                        duelHudContainer.transform.SetSiblingIndex(escBtnTr.GetSiblingIndex());
+                    }
+
+                    // Top-Left: Player 1 Score Widget (Cyan Katana Theme)
+                    GameObject p1Widget = new GameObject("DuelP1ScoreWidget");
+                    p1Widget.transform.SetParent(duelHudContainer.transform, false);
+                    RectTransform p1Rt = p1Widget.AddComponent<RectTransform>();
+                    p1Rt.anchorMin = new Vector2(0.5f, 0.5f);
+                    p1Rt.anchorMax = new Vector2(0.5f, 0.5f);
+                    p1Rt.pivot = new Vector2(0.5f, 0.5f);
+                    p1Rt.anchoredPosition = new Vector2(-710f, 445f);
+                    p1Rt.sizeDelta = new Vector2(440f, 145f);
+                    Image p1Bg = p1Widget.AddComponent<Image>();
+                    p1Bg.sprite = inkBrushSprite;
+                    p1Bg.color = inkBrushSprite != null
+                        ? new Color(0.76f, 0.96f, 1.0f, 0.92f)
+                        : new Color(0.05f, 0.14f, 0.22f, 0.85f);
+                    p1Bg.raycastTarget = false;
+
+                    if (melonIconSprite != null)
+                    {
+                        CreateLogoImage(p1Widget.transform, "P1MelonIcon", melonIconSprite,
+                            Color.white, new Vector2(-145f, 6f), new Vector2(102f, 102f), 0f);
+                    }
+
+                    duelP1LabelText = CreateRuntimeText(p1Widget.transform, "DuelP1LabelText",
+                        IsEnglish ? "PLAYER 1" : "GRACZ 1", font, 28,
+                        new Color(0.25f, 0.96f, 1.0f), new Vector2(30f, 44f), new Vector2(260f, 38f));
+                    duelP1LabelText.alignment = TextAnchor.MiddleLeft;
+
+                    duelP1ScoreText = CreateRuntimeText(p1Widget.transform, "DuelP1ScoreText",
+                        "0", font, 84,
+                        new Color(0.75f, 0.99f, 1.0f), new Vector2(30f, -14f), new Vector2(260f, 96f));
+                    duelP1ScoreText.alignment = TextAnchor.MiddleLeft;
+
+                    // Top-Right: Player 2 Score Widget (Coral-Gold Katana Theme)
+                    GameObject p2Widget = new GameObject("DuelP2ScoreWidget");
+                    p2Widget.transform.SetParent(duelHudContainer.transform, false);
+                    RectTransform p2Rt = p2Widget.AddComponent<RectTransform>();
+                    p2Rt.anchorMin = new Vector2(0.5f, 0.5f);
+                    p2Rt.anchorMax = new Vector2(0.5f, 0.5f);
+                    p2Rt.pivot = new Vector2(0.5f, 0.5f);
+                    p2Rt.anchoredPosition = new Vector2(710f, 445f);
+                    p2Rt.sizeDelta = new Vector2(440f, 145f);
+
+                    GameObject p2BrushBgObj = new GameObject("P2BrushBg");
+                    p2BrushBgObj.transform.SetParent(p2Widget.transform, false);
+                    RectTransform p2BrushRt = p2BrushBgObj.AddComponent<RectTransform>();
+                    p2BrushRt.anchorMin = Vector2.zero;
+                    p2BrushRt.anchorMax = Vector2.one;
+                    p2BrushRt.offsetMin = Vector2.zero;
+                    p2BrushRt.offsetMax = Vector2.zero;
+                    p2BrushRt.localScale = new Vector3(-1f, 1f, 1f);
+                    Image p2Bg = p2BrushBgObj.AddComponent<Image>();
+                    p2Bg.sprite = inkBrushSprite;
+                    p2Bg.color = inkBrushSprite != null
+                        ? new Color(1.0f, 0.85f, 0.72f, 0.92f)
+                        : new Color(0.24f, 0.10f, 0.04f, 0.85f);
+                    p2Bg.raycastTarget = false;
+
+                    if (melonIconSprite != null)
+                    {
+                        Image p2Icon = CreateLogoImage(p2Widget.transform, "P2MelonIcon", melonIconSprite,
+                            Color.white, new Vector2(145f, 6f), new Vector2(102f, 102f), 0f);
+                        p2Icon.rectTransform.localScale = new Vector3(-1f, 1f, 1f);
+                    }
+
+                    duelP2LabelText = CreateRuntimeText(p2Widget.transform, "DuelP2LabelText",
+                        IsEnglish ? "PLAYER 2" : "GRACZ 2", font, 28,
+                        new Color(1.0f, 0.62f, 0.18f), new Vector2(-30f, 44f), new Vector2(260f, 38f));
+                    duelP2LabelText.alignment = TextAnchor.MiddleRight;
+
+                    duelP2ScoreText = CreateRuntimeText(p2Widget.transform, "DuelP2ScoreText",
+                        "0", font, 84,
+                        new Color(1.0f, 0.86f, 0.28f), new Vector2(-30f, -14f), new Vector2(260f, 96f));
+                    duelP2ScoreText.alignment = TextAnchor.MiddleRight;
+
+                    // Top-Center: 1v1 Match Countdown Plaque
+                    GameObject timerPlaque = new GameObject("DuelTimerWidget");
+                    timerPlaque.transform.SetParent(duelHudContainer.transform, false);
+                    RectTransform timerRt = timerPlaque.AddComponent<RectTransform>();
+                    timerRt.anchorMin = new Vector2(0.5f, 0.5f);
+                    timerRt.anchorMax = new Vector2(0.5f, 0.5f);
+                    timerRt.pivot = new Vector2(0.5f, 0.5f);
+                    timerRt.anchoredPosition = new Vector2(0f, 458f);
+                    timerRt.sizeDelta = new Vector2(235f, 78f);
+                    Image timerBg = timerPlaque.AddComponent<Image>();
+                    timerBg.sprite = woodBannerSprite != null ? woodBannerSprite : inkBrushSprite;
+                    timerBg.color = new Color(1f, 1f, 1f, 0.94f);
+                    timerBg.raycastTarget = false;
+
+                    duelTimerText = CreateRuntimeText(timerPlaque.transform, "DuelTimerText",
+                        "01:30", font, 44,
+                        new Color(1.0f, 0.94f, 0.72f), Vector2.zero, new Vector2(215f, 68f));
+
+                    duelHudContainer.SetActive(false);
+                }
+                else
+                {
+                    duelHudContainer = existingDuelHud.gameObject;
+                }
+            }
+        }
+
+        private static Sprite GetOrCreateDuelNeonRingSprite()
+        {
+            if (_duelNeonRingSprite != null)
+                return _duelNeonRingSprite;
+
+#if UNITY_EDITOR
+            Sprite saved = UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Textures/UI/NeonRing_Crimson.png");
+            if (saved != null)
+            {
+                _duelNeonRingSprite = saved;
+                return _duelNeonRingSprite;
+            }
+#endif
+
+            const int size = 512;
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            Color[] cols = new Color[size * size];
+
+            Color mainColor = new Color(1.0f, 0.14f, 0.42f);
+            Color coreHighlight = new Color(1.0f, 0.65f, 0.84f);
+            const float innerRim = 0.55f;
+            const float outerRim = 0.82f;
+
+            for (int y = 0; y < size; y++)
+            {
+                float dy = (y / (float)(size - 1)) * 2f - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x / (float)(size - 1)) * 2f - 1f;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    Color c = Color.clear;
+
+                    if (r < innerRim)
+                    {
+                        float edgeDist = innerRim - r;
+                        float innerGlow = Mathf.Exp(-edgeDist * 18.0f);
+                        Color darkInterior = new Color(0.06f, 0.02f, 0.03f, 0.52f);
+                        c = Color.Lerp(darkInterior, mainColor, innerGlow * 0.65f);
+                        c.a = Mathf.Lerp(0.48f, 0.88f, innerGlow);
+                    }
+                    else if (r <= outerRim)
+                    {
+                        float distInner = Mathf.Abs(r - innerRim);
+                        float distOuter = Mathf.Abs(r - outerRim);
+                        float rimIntensity = Mathf.Max(
+                            Mathf.Exp(-distInner * 42.0f),
+                            Mathf.Exp(-distOuter * 42.0f)
+                        );
+
+                        Color bandColor = mainColor * 0.72f;
+                        c = Color.Lerp(bandColor, coreHighlight, rimIntensity);
+                        c.a = Mathf.Lerp(0.84f, 1.0f, rimIntensity);
+                    }
+                    else if (r < 0.99f)
+                    {
+                        float bloomT = (r - outerRim) / (0.99f - outerRim);
+                        float glow = Mathf.Pow(1.0f - bloomT, 2.4f);
+                        c = Color.Lerp(mainColor, coreHighlight, glow * 0.5f);
+                        c.a = glow * 0.92f;
+                    }
+
+                    cols[y * size + x] = c;
+                }
+            }
+
+            tex.SetPixels(cols);
+            tex.Apply();
+
+            _duelNeonRingSprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f);
+            return _duelNeonRingSprite;
         }
 
         private static GameObject CreateStencilSliceMask(Transform parent, string name, Sprite maskSprite, Vector2 anchorMin, Vector2 anchorMax)

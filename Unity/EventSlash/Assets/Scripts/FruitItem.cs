@@ -96,9 +96,9 @@ namespace EventSlash
             // Check hand slash detection while item is visible on screen
             if (_hasEnteredScreen && quadVp.y > 0.02f && quadVp.y < 0.98f && quadVp.x > 0.02f && quadVp.x < 0.98f)
             {
-                if (CheckSlicedAtPosition(quadVp, viewportHitRadius, out Vector2 slashDir))
+                if (CheckSlicedAtPosition(quadVp, viewportHitRadius, out Vector2 slashDir, out int slashingPlayerId))
                 {
-                    SliceFruit(slashDir);
+                    SliceFruit(slashDir, slashingPlayerId);
                     return;
                 }
             }
@@ -157,13 +157,14 @@ namespace EventSlash
             );
         }
 
-        private bool CheckSlicedAtPosition(Vector2 quadVp, float radius, out Vector2 slashDir)
+        private bool CheckSlicedAtPosition(Vector2 quadVp, float radius, out Vector2 slashDir, out int playerId)
         {
             slashDir = Vector2.right;
+            playerId = 0;
             if (EventCameraManager.Instance == null)
                 return false;
 
-            if (EventCameraManager.Instance.CheckFruitSliced(quadVp, radius, out slashDir))
+            if (EventCameraManager.Instance.CheckFruitSliced(quadVp, radius, out slashDir, out playerId))
                 return true;
 
             if (_mainCam != null)
@@ -171,7 +172,7 @@ namespace EventSlash
                 Vector3 camVp = _mainCam.WorldToViewportPoint(transform.position);
                 Vector2 camVp2 = new Vector2(camVp.x, camVp.y);
                 if ((camVp2 - quadVp).sqrMagnitude > 0.0001f &&
-                    EventCameraManager.Instance.CheckFruitSliced(camVp2, radius, out slashDir))
+                    EventCameraManager.Instance.CheckFruitSliced(camVp2, radius, out slashDir, out playerId))
                 {
                     return true;
                 }
@@ -213,7 +214,7 @@ namespace EventSlash
             if (_pomegranateHitCooldown <= 0f)
             {
                 Vector2 quadVp = GetNormalizedQuadCoords(transform.position);
-                if (CheckSlicedAtPosition(quadVp, viewportHitRadius * 1.45f, out Vector2 slashDir))
+                if (CheckSlicedAtPosition(quadVp, viewportHitRadius * 1.45f, out Vector2 slashDir, out _))
                 {
                     RegisterPomegranateHit(slashDir);
                 }
@@ -226,7 +227,7 @@ namespace EventSlash
             }
         }
 
-        public void SliceFruit(Vector2 slashDirection)
+        public void SliceFruit(Vector2 slashDirection, int slashingPlayerId = 0)
         {
             if (_isSliced) return;
 
@@ -288,7 +289,7 @@ namespace EventSlash
                 SpawnBombExplosion(transform.position);
                 if (EventSlashGameManager.Instance != null)
                 {
-                    EventSlashGameManager.Instance.OnBombSliced(this, transform.position);
+                    EventSlashGameManager.Instance.OnBombSliced(this, transform.position, slashingPlayerId);
                 }
             }
             else
@@ -296,7 +297,7 @@ namespace EventSlash
                 SpawnJuiceSplash(transform.position, slashDirection);
                 if (EventSlashGameManager.Instance != null)
                 {
-                    EventSlashGameManager.Instance.OnFruitSliced(this, transform.position);
+                    EventSlashGameManager.Instance.OnFruitSliced(this, transform.position, slashingPlayerId);
                 }
             }
 

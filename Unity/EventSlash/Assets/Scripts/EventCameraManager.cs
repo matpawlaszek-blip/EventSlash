@@ -16,7 +16,8 @@ namespace EventSlash
     public enum EventStreamMode
     {
         LiveCamera,
-        RawRecording
+        RawRecording,
+        Duel1v1
     }
 
     public struct SlashCluster
@@ -24,6 +25,7 @@ namespace EventSlash
         public Vector2 viewportPos;
         public Vector2 velocity;
         public float intensity;
+        public int playerId; // 0 = Solo, 1 = Player 1 (Left/Cyan), 2 = Player 2 (Right/Red-Gold)
     }
 
     public class EventCameraManager : MonoBehaviour
@@ -79,6 +81,7 @@ namespace EventSlash
         private Vector2 _prevMouseViewport;
         private Vector2 _mouseVelocity;
         private bool _mouseDragging;
+        private int _mouseDragPlayerId;
 
         private void Awake()
         {
@@ -416,19 +419,22 @@ namespace EventSlash
                 return;
             }
 
-            string modeArg = mode == EventStreamMode.LiveCamera ? "live" : "raw";
+            bool isDuel = mode == EventStreamMode.Duel1v1;
+            string modeArg = mode == EventStreamMode.LiveCamera ? "live" : (isDuel ? "duel" : "raw");
             string rawRelativePath = !string.IsNullOrEmpty(_resolvedRawFileArg)
                 ? _resolvedRawFileArg
                 : $"raw_recordings/{activeRawFileName}";
             int denoiseArg = denoiseEnabled ? 1 : 0;
             int swayArg = swayFilterEnabled ? 1 : 0;
-            int maxHandsArg = Mathf.Clamp(maxHands, 0, 2);
+            // In 1v1 mode, ignore the user's hand limit setting and enforce 4 hands (2 per player)
+            int maxHandsArg = isDuel ? 4 : Mathf.Clamp(maxHands, 0, 2);
+            int duelArg = isDuel ? 1 : 0;
             string minSpeedArg = minHandSpeed.ToString("F1", CultureInfo.InvariantCulture);
             string minThickArg = minHandThickness.ToString("F1", CultureInfo.InvariantCulture);
 
             string args = $"\"{serverScript}\" --mode {modeArg} --file \"{rawRelativePath}\" --port {tcpPort} " +
                           $"--denoise {denoiseArg} --min-speed {minSpeedArg} --min-thickness {minThickArg} " +
-                          $"--max-hands {maxHandsArg} --sway-filter {swayArg}";
+                          $"--max-hands {maxHandsArg} --sway-filter {swayArg} --duel-mode {duelArg}";
 
             try
             {
@@ -470,7 +476,7 @@ namespace EventSlash
 
                 statusMessage = mode == EventStreamMode.LiveCamera
                     ? "Łączenie z kamerą eventową (LIVE)..."
-                    : $"Odtwarzanie pliku RAW: {activeRawFileName}";
+                    : (isDuel ? "Tryb 1v1 (4 dłonie / 2 graczy)..." : $"Odtwarzanie pliku RAW: {activeRawFileName}");
             }
             catch (Exception e)
             {
@@ -569,8 +575,12 @@ namespace EventSlash
                                 if (!ReadExact(stream, headerBuf, 18))
                                     break;
 
-                                if (headerBuf[0] != 'E' || headerBuf[1] != 'V' || headerBuf[2] != 'S' || headerBuf[3] != 'L')
+                                if (headerBuf[0] != 'E' || headerBuf[1] != 'V' || headerBuf[2] != 'S' ||
+                                    (headerBuf[3] != '2' && headerBuf[3] != 'L'))
                                     break;
+
+                                bool hasPlayerId = headerBuf[3] == '2';
+                                int stride = hasPlayerId ? 24 : 20;
 
                                 ushort width = BitConverter.ToUInt16(headerBuf, 4);
                                 ushort height = BitConverter.ToUInt16(headerBuf, 6);
@@ -579,7 +589,7 @@ namespace EventSlash
                                 ushort clusterCount = BitConverter.ToUInt16(headerBuf, 12);
                                 int frameLen = BitConverter.ToInt32(headerBuf, 14);
 
-                                int clusterBytes = clusterCount * 20;
+                                int clusterBytes = clusterCount * stride;
                                 if (clusterBytes > 0)
                                 {
                                     if (clusterBuf.Length < clusterBytes)
@@ -611,17 +621,19 @@ namespace EventSlash
                                     _activeClusters.Clear();
                                     for (int i = 0; i < clusterCount; i++)
                                     {
-                                        int b = i * 20;
+                                        int b = i * stride;
                                         float u = BitConverter.ToSingle(clusterBuf, b);
                                         float v = BitConverter.ToSingle(clusterBuf, b + 4);
                                         float vu = BitConverter.ToSingle(clusterBuf, b + 8);
                                         float vv = BitConverter.ToSingle(clusterBuf, b + 12);
                                         float intensity = BitConverter.ToSingle(clusterBuf, b + 16);
+                                        int pid = hasPlayerId ? BitConverter.ToInt32(clusterBuf, b + 20) : 0;
                                         _activeClusters.Add(new SlashCluster
                                         {
                                             viewportPos = new Vector2(u, v),
                                             velocity = new Vector2(vu, vv),
-                                            intensity = intensity
+                                            intensity = intensity,
+                                            playerId = pid
                                         });
                                     }
                                 }
@@ -705,6 +717,9 @@ namespace EventSlash
                 {
                     _mouseDragging = true;
                     _mouseVelocity = Vector2.zero;
+                    _mouseDragPlayerId = currentMode == EventStreamMode.Duel1v1
+                        ? (cur.x < 0.5f ? 1 : 2)
+                        : 0;
                 }
                 _prevMouseViewport = cur;
             }
@@ -712,6 +727,7 @@ namespace EventSlash
             {
                 _mouseDragging = false;
                 _mouseVelocity = Vector2.zero;
+                _mouseDragPlayerId = 0;
             }
         }
 
@@ -728,18 +744,26 @@ namespace EventSlash
                 {
                     viewportPos = _prevMouseViewport,
                     velocity = _mouseVelocity,
-                    intensity = 1.0f
+                    intensity = 1.0f,
+                    playerId = _mouseDragPlayerId
                 });
             }
         }
 
-        /// <summary>
-        /// Checks whether a fruit at normalized viewport coordinates (u, v) is sliced by hand motion
-        /// in the event camera stream (or mouse slash during desktop testing).
-        /// </summary>
         public bool CheckFruitSliced(Vector2 fruitViewportPos, float viewportRadius, out Vector2 slashDirection)
         {
+            return CheckFruitSliced(fruitViewportPos, viewportRadius, out slashDirection, out _);
+        }
+
+        /// <summary>
+        /// Checks whether a fruit at normalized viewport coordinates (u, v) is sliced by hand motion
+        /// in the event camera stream (or mouse slash during desktop testing), returning the slashing player's ID
+        /// (0 in Solo mode, 1 or 2 in 1v1 Duel mode).
+        /// </summary>
+        public bool CheckFruitSliced(Vector2 fruitViewportPos, float viewportRadius, out Vector2 slashDirection, out int playerId)
+        {
             slashDirection = Vector2.right;
+            playerId = 0;
 
             if (fruitViewportPos.x < 0.02f || fruitViewportPos.x > 0.98f ||
                 fruitViewportPos.y < 0.04f || fruitViewportPos.y > 0.98f)
@@ -754,12 +778,16 @@ namespace EventSlash
                 if (dist <= viewportRadius * 1.15f)
                 {
                     slashDirection = _mouseVelocity.normalized;
+                    playerId = _mouseDragPlayerId;
+                    if (currentMode == EventStreamMode.Duel1v1 && playerId == 0)
+                        playerId = _prevMouseViewport.x < 0.5f ? 1 : 2;
                     return true;
                 }
             }
 
             // 2. Check verified tracked hand clusters ONLY ("no hand detected -> no registration")
             float radiusScale = Mathf.Clamp(sensitivity, 0.4f, 2.0f) * 1.25f;
+            float maxHitDist = viewportRadius * radiusScale;
 
             lock (_dataLock)
             {
@@ -768,18 +796,30 @@ namespace EventSlash
                     return false;
                 }
 
+                int bestIdx = -1;
+                float bestDist = maxHitDist;
                 for (int i = 0; i < _activeClusters.Count; i++)
                 {
-                    SlashCluster c = _activeClusters[i];
-                    if (Vector2.Distance(fruitViewportPos, c.viewportPos) <= viewportRadius * radiusScale)
+                    float d = Vector2.Distance(fruitViewportPos, _activeClusters[i].viewportPos);
+                    if (d <= bestDist)
                     {
-                        slashDirection = c.velocity.sqrMagnitude > 0.01f
-                            ? c.velocity.normalized
-                            : new Vector2(fruitViewportPos.x - c.viewportPos.x, fruitViewportPos.y - c.viewportPos.y).normalized;
-                        if (slashDirection.sqrMagnitude < 0.01f)
-                            slashDirection = Vector2.up;
-                        return true;
+                        bestDist = d;
+                        bestIdx = i;
                     }
+                }
+
+                if (bestIdx >= 0)
+                {
+                    SlashCluster c = _activeClusters[bestIdx];
+                    slashDirection = c.velocity.sqrMagnitude > 0.01f
+                        ? c.velocity.normalized
+                        : new Vector2(fruitViewportPos.x - c.viewportPos.x, fruitViewportPos.y - c.viewportPos.y).normalized;
+                    if (slashDirection.sqrMagnitude < 0.01f)
+                        slashDirection = Vector2.up;
+                    playerId = c.playerId;
+                    if (currentMode == EventStreamMode.Duel1v1 && playerId == 0)
+                        playerId = c.viewportPos.x < 0.5f ? 1 : 2;
+                    return true;
                 }
             }
 

@@ -167,10 +167,14 @@ namespace EventSlash.Editor
             woodBg.Apply();
             sprites["DojoWoodBg"] = SaveAndLoadSprite(woodBg, "Assets/Textures/UI/DojoWoodBg.png");
 
-            // 2. Glowing Neon Mode Rings (Blue & Orange)
+            // 2. Glowing Neon Mode Rings (Blue, Crimson 1v1, & Orange)
             sprites["NeonRing_Blue"] = SaveAndLoadSprite(
                 CreateNeonRingTexture(512, new Color(0.05f, 0.52f, 1.0f), new Color(0.45f, 0.88f, 1.0f)),
                 "Assets/Textures/UI/NeonRing_Blue.png");
+
+            sprites["NeonRing_Crimson"] = SaveAndLoadSprite(
+                CreateNeonRingTexture(512, new Color(1.0f, 0.14f, 0.42f), new Color(1.0f, 0.65f, 0.84f)),
+                "Assets/Textures/UI/NeonRing_Crimson.png");
 
             sprites["NeonRing_Orange"] = SaveAndLoadSprite(
                 CreateNeonRingTexture(512, new Color(1.0f, 0.56f, 0.04f), new Color(1.0f, 0.92f, 0.35f)),
@@ -952,14 +956,31 @@ namespace EventSlash.Editor
                 "KAMERA LIVE",
                 "KAMERA LIVE",
                 ninjaImpact,
-                new Vector2(-340f, -25f),
-                new Vector2(430f, 430f),
+                new Vector2(-540f, -30f),
+                new Vector2(390f, 390f),
                 prefabs.GetValueOrDefault("Watermelon_Whole"),
                 prefabs.GetValueOrDefault("Watermelon_Half_A"),
                 prefabs.GetValueOrDefault("Watermelon_Half_B"),
                 new Color(0.92f, 0.12f, 0.18f),
-                1.75f,
+                1.62f,
                 -26f
+            );
+
+            MenuFruitSelector duelSelector = CreateFruitNinjaModeRing(
+                menuPanel.transform,
+                "Ring_Duel1v1Mode",
+                sprites.GetValueOrDefault("NeonRing_Crimson"),
+                "TRYB 1 NA 1",
+                "2 GRACZY",
+                ninjaImpact,
+                new Vector2(0f, -20f),
+                new Vector2(400f, 400f),
+                prefabs.GetValueOrDefault("Strawberry_Whole") != null ? prefabs.GetValueOrDefault("Strawberry_Whole") : prefabs.GetValueOrDefault("Apple_Whole"),
+                prefabs.GetValueOrDefault("Strawberry_Half_A") != null ? prefabs.GetValueOrDefault("Strawberry_Half_A") : prefabs.GetValueOrDefault("Apple_Half_A"),
+                prefabs.GetValueOrDefault("Strawberry_Half_B") != null ? prefabs.GetValueOrDefault("Strawberry_Half_B") : prefabs.GetValueOrDefault("Apple_Half_B"),
+                new Color(0.92f, 0.08f, 0.16f),
+                1.80f,
+                -22f
             );
 
             MenuFruitSelector rawSelector = CreateFruitNinjaModeRing(
@@ -969,13 +990,13 @@ namespace EventSlash.Editor
                 "TRYB OFFLINE",
                 "PLIK RAW",
                 ninjaImpact,
-                new Vector2(340f, -40f),
-                new Vector2(430f, 430f),
+                new Vector2(540f, -30f),
+                new Vector2(390f, 390f),
                 prefabs.GetValueOrDefault("Orange_Whole"),
                 prefabs.GetValueOrDefault("Orange_Half_A"),
                 prefabs.GetValueOrDefault("Orange_Half_B"),
                 new Color(1.00f, 0.55f, 0.05f),
-                1.95f,
+                1.78f,
                 26f
             );
 
@@ -1176,19 +1197,80 @@ namespace EventSlash.Editor
                 new Vector2(-20f, -44f), new Vector2(320f, 42f), 3.0f);
             bestScoreHudTxt.alignment = TextAnchor.MiddleLeft;
 
-            // Top-Right Lives + Menu Button
+            // Top-Right Solo Lives + Bottom-Right Menu [ESC] Button
             GameObject livesBg = CreateImagePanel(hudPanel.transform, "NinjaLivesBrush",
                 sprites.GetValueOrDefault("NinjaInkBrush"), new Color(1f, 1f, 1f, 0.85f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(545f, 465f), new Vector2(310f, 95f), false);
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(745f, 455f), new Vector2(310f, 95f), false);
 
             Text livesTxt = CreateNinjaText(livesBg.transform, "LivesText", "<color=#65FF45>♥ ♥ ♥</color>",
                 ninjaImpact, 52, FontStyle.Normal,
                 Color.white, new Color(0.16f, 0.04f, 0.02f),
                 Vector2.zero, new Vector2(280f, 75f), 3.5f);
 
+            // 1v1 Duel HUD Container (Top-Left P1 Score, Top-Right P2 Score, Top-Center Timer)
+            GameObject duelHudContainer = CreateImagePanel(hudPanel.transform, "DuelHudContainer",
+                null, Color.clear, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, false);
+
+            GameObject p1Widget = CreateImagePanel(duelHudContainer.transform, "DuelP1ScoreWidget",
+                sprites.GetValueOrDefault("NinjaInkBrush"), new Color(0.76f, 0.96f, 1.0f, 0.92f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-710f, 445f), new Vector2(440f, 145f), false);
+
+            CreateImagePanel(p1Widget.transform, "P1MelonIcon",
+                sprites.GetValueOrDefault("ScoreWatermelonIcon"), Color.white,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-145f, 6f), new Vector2(102f, 102f), false);
+
+            Text duelP1LabelTxt = CreateNinjaText(p1Widget.transform, "DuelP1LabelText", "GRACZ 1",
+                ninjaImpact, 28, FontStyle.Normal,
+                new Color(0.25f, 0.96f, 1.0f), new Color(0.04f, 0.14f, 0.22f),
+                new Vector2(30f, 44f), new Vector2(260f, 38f), 3.0f);
+            duelP1LabelTxt.alignment = TextAnchor.MiddleLeft;
+
+            Text duelP1ScoreTxt = CreateNinjaText(p1Widget.transform, "DuelP1ScoreText", "0",
+                ninjaImpact, 84, FontStyle.Normal,
+                new Color(0.75f, 0.99f, 1.0f), new Color(0.04f, 0.14f, 0.22f),
+                new Vector2(30f, -14f), new Vector2(260f, 96f), 4.2f);
+            duelP1ScoreTxt.alignment = TextAnchor.MiddleLeft;
+
+            GameObject p2Widget = CreateImagePanel(duelHudContainer.transform, "DuelP2ScoreWidget",
+                null, Color.clear,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(710f, 445f), new Vector2(440f, 145f), false);
+
+            GameObject p2BrushBg = CreateImagePanel(p2Widget.transform, "P2BrushBg",
+                sprites.GetValueOrDefault("NinjaInkBrush"), new Color(1.0f, 0.85f, 0.72f, 0.92f),
+                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, false);
+            p2BrushBg.GetComponent<RectTransform>().localScale = new Vector3(-1f, 1f, 1f);
+
+            GameObject p2Melon = CreateImagePanel(p2Widget.transform, "P2MelonIcon",
+                sprites.GetValueOrDefault("ScoreWatermelonIcon"), Color.white,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(145f, 6f), new Vector2(102f, 102f), false);
+            p2Melon.GetComponent<RectTransform>().localScale = new Vector3(-1f, 1f, 1f);
+
+            Text duelP2LabelTxt = CreateNinjaText(p2Widget.transform, "DuelP2LabelText", "GRACZ 2",
+                ninjaImpact, 28, FontStyle.Normal,
+                new Color(1.0f, 0.62f, 0.18f), new Color(0.22f, 0.06f, 0.01f),
+                new Vector2(-30f, 44f), new Vector2(260f, 38f), 3.0f);
+            duelP2LabelTxt.alignment = TextAnchor.MiddleRight;
+
+            Text duelP2ScoreTxt = CreateNinjaText(p2Widget.transform, "DuelP2ScoreText", "0",
+                ninjaImpact, 84, FontStyle.Normal,
+                new Color(1.0f, 0.86f, 0.28f), new Color(0.22f, 0.06f, 0.01f),
+                new Vector2(-30f, -14f), new Vector2(260f, 96f), 4.2f);
+            duelP2ScoreTxt.alignment = TextAnchor.MiddleRight;
+
+            GameObject timerWidget = CreateImagePanel(duelHudContainer.transform, "DuelTimerWidget",
+                sprites.GetValueOrDefault("WoodBanner"), new Color(1f, 1f, 1f, 0.94f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 458f), new Vector2(235f, 78f), false);
+
+            Text duelTimerTxt = CreateNinjaText(timerWidget.transform, "DuelTimerText", "01:30",
+                ninjaImpact, 44, FontStyle.Normal,
+                new Color(1.0f, 0.94f, 0.72f), new Color(0.18f, 0.06f, 0.01f),
+                Vector2.zero, new Vector2(215f, 68f), 3.2f);
+
+            duelHudContainer.SetActive(false);
+
             Button btnHudMenu = CreateSpriteButton(hudPanel.transform, "Btn_HudBackToMenu",
                 sprites.GetValueOrDefault("WoodBanner"), "MENU [ESC]", ninjaImpact, 26,
-                new Color(1.0f, 0.94f, 0.78f), new Vector2(825f, 465f), new Vector2(215f, 72f));
+                new Color(1.0f, 0.94f, 0.78f), new Vector2(825f, -465f), new Vector2(215f, 72f));
 
             // Dynamic Angled Ninja Combo & Slice Callout Banner
             GameObject comboContainer = CreateImagePanel(hudPanel.transform, "ComboBannerContainer",
@@ -1258,6 +1340,12 @@ namespace EventSlash.Editor
             gameMgr.scoreText = scoreTxt;
             gameMgr.bestScoreHudText = bestScoreHudTxt;
             gameMgr.livesText = livesTxt;
+            gameMgr.duelHudContainer = duelHudContainer;
+            gameMgr.duelP1LabelText = duelP1LabelTxt;
+            gameMgr.duelP1ScoreText = duelP1ScoreTxt;
+            gameMgr.duelP2LabelText = duelP2LabelTxt;
+            gameMgr.duelP2ScoreText = duelP2ScoreTxt;
+            gameMgr.duelTimerText = duelTimerTxt;
 
             gameMgr.comboBannerRect = comboRt;
             gameMgr.comboBannerGroup = comboCg;
@@ -1318,6 +1406,7 @@ namespace EventSlash.Editor
             gameMgr.bombsToggleText = bombsToggleLabel;
 
             gameMgr.liveModeSelector = liveSelector;
+            gameMgr.duelModeSelector = duelSelector;
             gameMgr.rawModeSelector = rawSelector;
 
             gameMgr.btnHudBackToMenu = btnHudMenu;
