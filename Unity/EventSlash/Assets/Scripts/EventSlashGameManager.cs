@@ -128,6 +128,11 @@ namespace EventSlash
         public Text comboHeaderText;
         public Text comboPopupText;
 
+        [Header("Start Countdown Elements")]
+        public RectTransform countdownRect;
+        public CanvasGroup countdownGroup;
+        public Text countdownText;
+
         [Header("Game Over Summary Elements")]
         public Text gameOverTitleText;
         public Text pointsLabelText;
@@ -194,6 +199,8 @@ namespace EventSlash
         public Button btnCloseSettings;
 
         private SettingsTab _activeSettingsTab = SettingsTab.General;
+        private bool _isCountingDown;
+        private Coroutine _countdownCoroutine;
         private float _nextSpawnTimer;
         private float _lastSliceTime;
         private int _comboCount;
@@ -238,6 +245,7 @@ namespace EventSlash
         private AudioSource _thrownSfxSource;
 
         public bool IsEnglish => languageIndex == 0;
+        public bool IsCountingDown => _isCountingDown;
 
         private void Awake()
         {
@@ -716,28 +724,31 @@ namespace EventSlash
 
             if (currentState == GameState.Playing)
             {
-                if (isDuelMode)
+                if (!_isCountingDown)
                 {
-                    _duelTimeRemaining -= Time.deltaTime;
-                    if (_duelTimeRemaining <= 0f)
+                    if (isDuelMode)
                     {
-                        _duelTimeRemaining = 0f;
-                        TriggerDuelGameOver();
-                        return;
+                        _duelTimeRemaining -= Time.deltaTime;
+                        if (_duelTimeRemaining <= 0f)
+                        {
+                            _duelTimeRemaining = 0f;
+                            TriggerDuelGameOver();
+                            return;
+                        }
                     }
-                }
 
-                // Pause wave timer while a Pomegranate Frenzy is actively being sliced
-                if (_activePomegranate == null || !_activePomegranate.IsInPomegranateFrenzy)
-                {
-                    _nextSpawnTimer -= Time.deltaTime;
-                    if (_nextSpawnTimer <= 0f)
+                    // Pause wave timer while a Pomegranate Frenzy is actively being sliced
+                    if (_activePomegranate == null || !_activePomegranate.IsInPomegranateFrenzy)
                     {
-                        SpawnFruitWave();
-                        int effectiveScore = isDuelMode ? Mathf.Max(scoreP1, scoreP2) : score;
-                        float difficultyFactor = Mathf.Clamp(1.0f - (effectiveScore * 0.008f), 0.55f, 1.0f);
-                        float rateDiv = Mathf.Max(0.35f, spawnRateMultiplier) * (isDuelMode ? 1.15f : 1.0f);
-                        _nextSpawnTimer = (UnityEngine.Random.Range(spawnIntervalMin, spawnIntervalMax) * difficultyFactor) / rateDiv;
+                        _nextSpawnTimer -= Time.deltaTime;
+                        if (_nextSpawnTimer <= 0f)
+                        {
+                            SpawnFruitWave();
+                            int effectiveScore = isDuelMode ? Mathf.Max(scoreP1, scoreP2) : score;
+                            float difficultyFactor = Mathf.Clamp(1.0f - (effectiveScore * 0.008f), 0.55f, 1.0f);
+                            float rateDiv = Mathf.Max(0.35f, spawnRateMultiplier) * (isDuelMode ? 1.15f : 1.0f);
+                            _nextSpawnTimer = (UnityEngine.Random.Range(spawnIntervalMin, spawnIntervalMax) * difficultyFactor) / rateDiv;
+                        }
                     }
                 }
 
@@ -947,9 +958,145 @@ namespace EventSlash
             }
         }
 
+        private void StopCountdownImmediate()
+        {
+            if (_countdownCoroutine != null)
+            {
+                StopCoroutine(_countdownCoroutine);
+                _countdownCoroutine = null;
+            }
+            _isCountingDown = false;
+            if (countdownGroup != null)
+            {
+                countdownGroup.alpha = 0f;
+            }
+            if (countdownText != null)
+            {
+                countdownText.text = "";
+            }
+            if (countdownRect != null)
+            {
+                countdownRect.localScale = Vector3.one;
+                countdownRect.gameObject.SetActive(false);
+            }
+        }
+
+        private IEnumerator RunStartCountdownCoroutine()
+        {
+            EnsureCountdownOverlayRuntime();
+            _isCountingDown = true;
+
+            if (countdownRect != null)
+            {
+                countdownRect.gameObject.SetActive(true);
+            }
+
+            string[] steps = { "3", "2", "1", "GO!" };
+            Color[] colors =
+            {
+                new Color(1.00f, 0.36f, 0.18f), // 3: Fiery Coral-Red
+                new Color(1.00f, 0.66f, 0.14f), // 2: Warm Amber-Orange
+                new Color(1.00f, 0.92f, 0.22f), // 1: Sunlit Gold
+                new Color(0.38f, 1.00f, 0.28f)  // GO!: Vibrant Lime-Green
+            };
+            int[] fontSizes = { 215, 215, 215, 195 };
+
+            const float stepDuration = 1.0f;
+
+            for (int i = 0; i < steps.Length; i++)
+            {
+                if (currentState != GameState.Playing)
+                {
+                    StopCountdownImmediate();
+                    yield break;
+                }
+
+                if (countdownText != null)
+                {
+                    countdownText.text = steps[i];
+                    countdownText.color = colors[i];
+                    countdownText.fontSize = fontSizes[i];
+                }
+
+                float elapsed = 0f;
+                while (elapsed < stepDuration)
+                {
+                    if (currentState != GameState.Playing)
+                    {
+                        StopCountdownImmediate();
+                        yield break;
+                    }
+
+                    float norm = Mathf.Clamp01(elapsed / stepDuration);
+
+                    float scale;
+                    if (norm < 0.16f)
+                    {
+                        float p = norm / 0.16f;
+                        scale = Mathf.Lerp(1.85f, 0.96f, p * p * (3f - 2f * p));
+                    }
+                    else if (norm < 0.28f)
+                    {
+                        float p = (norm - 0.16f) / 0.12f;
+                        scale = Mathf.Lerp(0.96f, 1.02f, p);
+                    }
+                    else if (norm < 0.78f)
+                    {
+                        float p = (norm - 0.28f) / 0.50f;
+                        scale = Mathf.Lerp(1.02f, 1.06f, p);
+                    }
+                    else
+                    {
+                        float p = (norm - 0.78f) / 0.22f;
+                        scale = Mathf.Lerp(1.06f, 1.18f, p);
+                    }
+
+                    float alpha;
+                    if (norm < 0.12f)
+                    {
+                        alpha = Mathf.Clamp01(norm / 0.12f);
+                    }
+                    else if (norm > 0.78f)
+                    {
+                        alpha = Mathf.Clamp01((1.0f - norm) / 0.22f);
+                    }
+                    else
+                    {
+                        alpha = 1.0f;
+                    }
+
+                    if (countdownRect != null)
+                    {
+                        countdownRect.localScale = new Vector3(scale, scale, 1f);
+                    }
+                    if (countdownGroup != null)
+                    {
+                        countdownGroup.alpha = alpha;
+                    }
+
+                    elapsed += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+            }
+
+            if (countdownGroup != null) countdownGroup.alpha = 0f;
+            if (countdownText != null) countdownText.text = "";
+            if (countdownRect != null)
+            {
+                countdownRect.localScale = Vector3.one;
+                countdownRect.gameObject.SetActive(false);
+            }
+
+            _countdownCoroutine = null;
+            _isCountingDown = false;
+            // Launch the first wave right after "GO!" completes
+            _nextSpawnTimer = 0f;
+        }
+
         public void ShowMainMenu()
         {
             currentState = GameState.MainMenu;
+            StopCountdownImmediate();
             ResetTimeAndCameraImmediate();
             ClearActiveFruits();
             HideComboBannerImmediate();
@@ -1057,6 +1204,7 @@ namespace EventSlash
         private void StartGameplay(EventStreamMode mode)
         {
             StopMenuMusic();
+            StopCountdownImmediate();
             ResetTimeAndCameraImmediate();
             ClearActiveFruits();
             HideComboBannerImmediate();
@@ -1078,7 +1226,8 @@ namespace EventSlash
             _wavesSinceLastBomb = 0;
             _wavesSinceLastPomegranate = 0;
             _wavesSinceLastDragonfruit = 0;
-            _nextSpawnTimer = 0.85f;
+            _nextSpawnTimer = 0f;
+            _isCountingDown = true;
             currentState = GameState.Playing;
 
             if (liveModeSelector != null) liveModeSelector.Hide3DFruit();
@@ -1118,6 +1267,7 @@ namespace EventSlash
             }
 
             UpdateHUD();
+            _countdownCoroutine = StartCoroutine(RunStartCountdownCoroutine());
         }
 
         private void SpawnFruitWave()
@@ -1589,6 +1739,7 @@ namespace EventSlash
         private void TriggerGameOver(string titleReason = "KONIEC GRY")
         {
             currentState = GameState.GameOver;
+            StopCountdownImmediate();
             StopMenuMusic();
             PlayLossCricketsSfx();
             ResetTimeAndCameraImmediate();
@@ -1641,6 +1792,7 @@ namespace EventSlash
         private void TriggerDuelGameOver()
         {
             currentState = GameState.GameOver;
+            StopCountdownImmediate();
             StopMenuMusic();
             PlayLossCricketsSfx();
             ResetTimeAndCameraImmediate();
@@ -2426,6 +2578,7 @@ namespace EventSlash
 
             UpgradeMainMenuLogoRuntime();
             EnsureDuelMenuAndHudRuntime();
+            EnsureCountdownOverlayRuntime();
 
             MenuFruitSelector[] selectors = FindObjectsByType<MenuFruitSelector>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             foreach (MenuFruitSelector sel in selectors)
@@ -2512,6 +2665,7 @@ namespace EventSlash
                     case "DuelP2LabelText": duelP2LabelText = t; break;
                     case "DuelP2ScoreText": duelP2ScoreText = t; break;
                     case "DuelTimerText": duelTimerText = t; break;
+                    case "CountdownText": countdownText = t; break;
                 }
             }
 
@@ -2519,6 +2673,32 @@ namespace EventSlash
             {
                 Transform dc = hudPanel.transform.Find("DuelHudContainer");
                 if (dc != null) duelHudContainer = dc.gameObject;
+            }
+
+            if (comboBannerRect != null)
+            {
+                Image comboBg = comboBannerRect.GetComponent<Image>();
+                if (comboBg != null) comboBg.enabled = false;
+            }
+
+            if (hudPanel != null)
+            {
+                string[] scoreBgPaths =
+                {
+                    "NinjaScoreWidget",
+                    "DuelHudContainer/DuelP1ScoreWidget",
+                    "DuelHudContainer/DuelP2ScoreWidget",
+                    "DuelHudContainer/DuelP2ScoreWidget/P2BrushBg"
+                };
+                foreach (string path in scoreBgPaths)
+                {
+                    Transform tr = hudPanel.transform.Find(path);
+                    if (tr != null)
+                    {
+                        Image bg = tr.GetComponent<Image>();
+                        if (bg != null) bg.enabled = false;
+                    }
+                }
             }
 
             if (settingsPopupPanel != null)
@@ -3672,7 +3852,7 @@ namespace EventSlash
                         duelHudContainer.transform.SetSiblingIndex(escBtnTr.GetSiblingIndex());
                     }
 
-                    // Top-Left: Player 1 Score Widget (Cyan Katana Theme)
+                    // Top-Left: Player 1 Score Widget (Cyan Katana Theme, no background)
                     GameObject p1Widget = new GameObject("DuelP1ScoreWidget");
                     p1Widget.transform.SetParent(duelHudContainer.transform, false);
                     RectTransform p1Rt = p1Widget.AddComponent<RectTransform>();
@@ -3681,12 +3861,6 @@ namespace EventSlash
                     p1Rt.pivot = new Vector2(0.5f, 0.5f);
                     p1Rt.anchoredPosition = new Vector2(-710f, 445f);
                     p1Rt.sizeDelta = new Vector2(440f, 145f);
-                    Image p1Bg = p1Widget.AddComponent<Image>();
-                    p1Bg.sprite = inkBrushSprite;
-                    p1Bg.color = inkBrushSprite != null
-                        ? new Color(0.76f, 0.96f, 1.0f, 0.92f)
-                        : new Color(0.05f, 0.14f, 0.22f, 0.85f);
-                    p1Bg.raycastTarget = false;
 
                     if (melonIconSprite != null)
                     {
@@ -3704,7 +3878,7 @@ namespace EventSlash
                         new Color(0.75f, 0.99f, 1.0f), new Vector2(30f, -14f), new Vector2(260f, 96f));
                     duelP1ScoreText.alignment = TextAnchor.MiddleLeft;
 
-                    // Top-Right: Player 2 Score Widget (Coral-Gold Katana Theme)
+                    // Top-Right: Player 2 Score Widget (Coral-Gold Katana Theme, no background)
                     GameObject p2Widget = new GameObject("DuelP2ScoreWidget");
                     p2Widget.transform.SetParent(duelHudContainer.transform, false);
                     RectTransform p2Rt = p2Widget.AddComponent<RectTransform>();
@@ -3713,21 +3887,6 @@ namespace EventSlash
                     p2Rt.pivot = new Vector2(0.5f, 0.5f);
                     p2Rt.anchoredPosition = new Vector2(710f, 445f);
                     p2Rt.sizeDelta = new Vector2(440f, 145f);
-
-                    GameObject p2BrushBgObj = new GameObject("P2BrushBg");
-                    p2BrushBgObj.transform.SetParent(p2Widget.transform, false);
-                    RectTransform p2BrushRt = p2BrushBgObj.AddComponent<RectTransform>();
-                    p2BrushRt.anchorMin = Vector2.zero;
-                    p2BrushRt.anchorMax = Vector2.one;
-                    p2BrushRt.offsetMin = Vector2.zero;
-                    p2BrushRt.offsetMax = Vector2.zero;
-                    p2BrushRt.localScale = new Vector3(-1f, 1f, 1f);
-                    Image p2Bg = p2BrushBgObj.AddComponent<Image>();
-                    p2Bg.sprite = inkBrushSprite;
-                    p2Bg.color = inkBrushSprite != null
-                        ? new Color(1.0f, 0.85f, 0.72f, 0.92f)
-                        : new Color(0.24f, 0.10f, 0.04f, 0.85f);
-                    p2Bg.raycastTarget = false;
 
                     if (melonIconSprite != null)
                     {
@@ -3771,6 +3930,91 @@ namespace EventSlash
                     duelHudContainer = existingDuelHud.gameObject;
                 }
             }
+        }
+
+        private void EnsureCountdownOverlayRuntime()
+        {
+            if (hudPanel == null) return;
+
+            Transform existing = hudPanel.transform.Find("CountdownOverlay");
+            if (existing != null)
+            {
+                countdownRect = existing.GetComponent<RectTransform>();
+                countdownGroup = existing.GetComponent<CanvasGroup>();
+                if (countdownGroup == null) countdownGroup = existing.gameObject.AddComponent<CanvasGroup>();
+                countdownGroup.interactable = false;
+                countdownGroup.blocksRaycasts = false;
+                Image existingBg = existing.GetComponent<Image>();
+                if (existingBg != null)
+                {
+                    existingBg.enabled = false;
+                }
+                if (countdownText == null)
+                {
+                    Transform txtTr = existing.Find("CountdownText");
+                    if (txtTr != null) countdownText = txtTr.GetComponent<Text>();
+                }
+                return;
+            }
+
+            Font font = scoreText != null ? scoreText.font : null;
+            if (font == null && menuProfileBestText != null) font = menuProfileBestText.font;
+            if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+            GameObject overlayObj = new GameObject("CountdownOverlay");
+            overlayObj.transform.SetParent(hudPanel.transform, false);
+
+            // Keep MENU [ESC] above or cleanly clickable while rendering centered over the arena
+            Transform escBtnTr = hudPanel.transform.Find("Btn_HudBackToMenu");
+            if (escBtnTr != null)
+            {
+                overlayObj.transform.SetSiblingIndex(escBtnTr.GetSiblingIndex());
+            }
+
+            RectTransform rt = overlayObj.AddComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = new Vector2(0f, 15f);
+            rt.sizeDelta = new Vector2(680f, 300f);
+
+            CanvasGroup cg = overlayObj.AddComponent<CanvasGroup>();
+            cg.alpha = 0f;
+            cg.interactable = false;
+            cg.blocksRaycasts = false;
+
+            GameObject txtObj = new GameObject("CountdownText");
+            txtObj.transform.SetParent(overlayObj.transform, false);
+            RectTransform txtRt = txtObj.AddComponent<RectTransform>();
+            txtRt.anchorMin = new Vector2(0.5f, 0.5f);
+            txtRt.anchorMax = new Vector2(0.5f, 0.5f);
+            txtRt.pivot = new Vector2(0.5f, 0.5f);
+            txtRt.anchoredPosition = Vector2.zero;
+            txtRt.sizeDelta = new Vector2(680f, 280f);
+
+            Text txt = txtObj.AddComponent<Text>();
+            txt.font = font;
+            txt.text = "";
+            txt.fontSize = 215;
+            txt.fontStyle = FontStyle.Italic;
+            txt.color = new Color(1.0f, 0.88f, 0.22f);
+            txt.alignment = TextAnchor.MiddleCenter;
+            txt.horizontalOverflow = HorizontalWrapMode.Overflow;
+            txt.verticalOverflow = VerticalWrapMode.Overflow;
+            txt.raycastTarget = false;
+
+            Outline ol = txtObj.AddComponent<Outline>();
+            ol.effectColor = new Color(0.14f, 0.04f, 0.01f, 0.98f);
+            ol.effectDistance = new Vector2(6.0f, -6.0f);
+
+            Shadow sh = txtObj.AddComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.92f);
+            sh.effectDistance = new Vector2(9.0f, -9.0f);
+
+            countdownRect = rt;
+            countdownGroup = cg;
+            countdownText = txt;
+            overlayObj.SetActive(false);
         }
 
         private static Sprite GetOrCreateDuelNeonRingSprite()

@@ -1176,10 +1176,15 @@ namespace EventSlash.Editor
                 null, new Color(0f, 0f, 0f, 0f),
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, false);
 
-            // Top-Left Ninja Score Widget with Sumi-e Ink Brush backing + Sliced Watermelon Icon
-            GameObject scoreWidget = CreateImagePanel(hudPanel.transform, "NinjaScoreWidget",
-                sprites.GetValueOrDefault("NinjaInkBrush"), new Color(1f, 1f, 1f, 0.92f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-710f, 445f), new Vector2(440f, 145f), false);
+            // Top-Left Ninja Score Widget (clean text + Sliced Watermelon Icon, no background)
+            GameObject scoreWidget = new GameObject("NinjaScoreWidget");
+            scoreWidget.transform.SetParent(hudPanel.transform, false);
+            RectTransform scoreWidgetRt = scoreWidget.AddComponent<RectTransform>();
+            scoreWidgetRt.anchorMin = new Vector2(0.5f, 0.5f);
+            scoreWidgetRt.anchorMax = new Vector2(0.5f, 0.5f);
+            scoreWidgetRt.pivot = new Vector2(0.5f, 0.5f);
+            scoreWidgetRt.anchoredPosition = new Vector2(-710f, 445f);
+            scoreWidgetRt.sizeDelta = new Vector2(440f, 145f);
 
             CreateImagePanel(scoreWidget.transform, "WatermelonScoreIcon",
                 sprites.GetValueOrDefault("ScoreWatermelonIcon"), Color.white,
@@ -1211,9 +1216,14 @@ namespace EventSlash.Editor
             GameObject duelHudContainer = CreateImagePanel(hudPanel.transform, "DuelHudContainer",
                 null, Color.clear, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, false);
 
-            GameObject p1Widget = CreateImagePanel(duelHudContainer.transform, "DuelP1ScoreWidget",
-                sprites.GetValueOrDefault("NinjaInkBrush"), new Color(0.76f, 0.96f, 1.0f, 0.92f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-710f, 445f), new Vector2(440f, 145f), false);
+            GameObject p1Widget = new GameObject("DuelP1ScoreWidget");
+            p1Widget.transform.SetParent(duelHudContainer.transform, false);
+            RectTransform p1WidgetRt = p1Widget.AddComponent<RectTransform>();
+            p1WidgetRt.anchorMin = new Vector2(0.5f, 0.5f);
+            p1WidgetRt.anchorMax = new Vector2(0.5f, 0.5f);
+            p1WidgetRt.pivot = new Vector2(0.5f, 0.5f);
+            p1WidgetRt.anchoredPosition = new Vector2(-710f, 445f);
+            p1WidgetRt.sizeDelta = new Vector2(440f, 145f);
 
             CreateImagePanel(p1Widget.transform, "P1MelonIcon",
                 sprites.GetValueOrDefault("ScoreWatermelonIcon"), Color.white,
@@ -1231,14 +1241,14 @@ namespace EventSlash.Editor
                 new Vector2(30f, -14f), new Vector2(260f, 96f), 4.2f);
             duelP1ScoreTxt.alignment = TextAnchor.MiddleLeft;
 
-            GameObject p2Widget = CreateImagePanel(duelHudContainer.transform, "DuelP2ScoreWidget",
-                null, Color.clear,
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(710f, 445f), new Vector2(440f, 145f), false);
-
-            GameObject p2BrushBg = CreateImagePanel(p2Widget.transform, "P2BrushBg",
-                sprites.GetValueOrDefault("NinjaInkBrush"), new Color(1.0f, 0.85f, 0.72f, 0.92f),
-                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, false);
-            p2BrushBg.GetComponent<RectTransform>().localScale = new Vector3(-1f, 1f, 1f);
+            GameObject p2Widget = new GameObject("DuelP2ScoreWidget");
+            p2Widget.transform.SetParent(duelHudContainer.transform, false);
+            RectTransform p2WidgetRt = p2Widget.AddComponent<RectTransform>();
+            p2WidgetRt.anchorMin = new Vector2(0.5f, 0.5f);
+            p2WidgetRt.anchorMax = new Vector2(0.5f, 0.5f);
+            p2WidgetRt.pivot = new Vector2(0.5f, 0.5f);
+            p2WidgetRt.anchoredPosition = new Vector2(710f, 445f);
+            p2WidgetRt.sizeDelta = new Vector2(440f, 145f);
 
             GameObject p2Melon = CreateImagePanel(p2Widget.transform, "P2MelonIcon",
                 sprites.GetValueOrDefault("ScoreWatermelonIcon"), Color.white,
@@ -1272,11 +1282,15 @@ namespace EventSlash.Editor
                 sprites.GetValueOrDefault("WoodBanner"), "MENU [ESC]", ninjaImpact, 26,
                 new Color(1.0f, 0.94f, 0.78f), new Vector2(825f, -465f), new Vector2(215f, 72f));
 
-            // Dynamic Angled Ninja Combo & Slice Callout Banner
-            GameObject comboContainer = CreateImagePanel(hudPanel.transform, "ComboBannerContainer",
-                sprites.GetValueOrDefault("NinjaInkBrush"), Color.white,
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 315f), new Vector2(760f, 175f), false);
-            RectTransform comboRt = comboContainer.GetComponent<RectTransform>();
+            // Dynamic Angled Ninja Combo & Slice Callout Banner (text only, no background)
+            GameObject comboContainer = new GameObject("ComboBannerContainer");
+            comboContainer.transform.SetParent(hudPanel.transform, false);
+            RectTransform comboRt = comboContainer.AddComponent<RectTransform>();
+            comboRt.anchorMin = new Vector2(0.5f, 0.5f);
+            comboRt.anchorMax = new Vector2(0.5f, 0.5f);
+            comboRt.pivot = new Vector2(0.5f, 0.5f);
+            comboRt.anchoredPosition = new Vector2(0f, 315f);
+            comboRt.sizeDelta = new Vector2(760f, 175f);
             comboRt.localRotation = Quaternion.Euler(0f, 0f, -6.0f);
             CanvasGroup comboCg = comboContainer.AddComponent<CanvasGroup>();
             comboCg.alpha = 0f;
@@ -1292,6 +1306,27 @@ namespace EventSlash.Editor
                 ninjaImpact, 64, FontStyle.Italic,
                 new Color(1.0f, 0.90f, 0.22f), new Color(0.28f, 0.04f, 0.01f),
                 new Vector2(0f, -14f), new Vector2(720f, 82f), 4.5f);
+
+            // Center-Screen Start Countdown Overlay ("3" -> "2" -> "1" -> "GO!", text only, no background)
+            GameObject countdownObj = new GameObject("CountdownOverlay");
+            countdownObj.transform.SetParent(hudPanel.transform, false);
+            RectTransform countdownRt = countdownObj.AddComponent<RectTransform>();
+            countdownRt.anchorMin = new Vector2(0.5f, 0.5f);
+            countdownRt.anchorMax = new Vector2(0.5f, 0.5f);
+            countdownRt.pivot = new Vector2(0.5f, 0.5f);
+            countdownRt.anchoredPosition = new Vector2(0f, 15f);
+            countdownRt.sizeDelta = new Vector2(680f, 300f);
+            CanvasGroup countdownCg = countdownObj.AddComponent<CanvasGroup>();
+            countdownCg.alpha = 0f;
+            countdownCg.interactable = false;
+            countdownCg.blocksRaycasts = false;
+
+            Text countdownTxt = CreateNinjaText(countdownObj.transform, "CountdownText", "",
+                ninjaImpact, 215, FontStyle.Italic,
+                new Color(1.0f, 0.88f, 0.22f), new Color(0.14f, 0.04f, 0.01f),
+                Vector2.zero, new Vector2(680f, 280f), 6.0f);
+            countdownTxt.horizontalOverflow = HorizontalWrapMode.Overflow;
+            countdownObj.SetActive(false);
 
             // ==================== 3. GAME OVER PANEL (Clean Dojo Summary Window + Exit to Menu) ====================
             GameObject gameOverPanel = CreateImagePanel(canvasObj.transform, "GameOverPanel",
@@ -1351,6 +1386,10 @@ namespace EventSlash.Editor
             gameMgr.comboBannerGroup = comboCg;
             gameMgr.comboHeaderText = comboHeaderTxt;
             gameMgr.comboPopupText = comboMainTxt;
+
+            gameMgr.countdownRect = countdownRt;
+            gameMgr.countdownGroup = countdownCg;
+            gameMgr.countdownText = countdownTxt;
 
             gameMgr.gameOverTitleText = overTitleTxt;
             gameMgr.pointsLabelText = pointsLabelTxt;
