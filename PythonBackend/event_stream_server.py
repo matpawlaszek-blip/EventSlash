@@ -476,6 +476,90 @@ class DuelArenaTracker:
 
         return best_tuple
 
+    def _inter_player_corridor(self, mx_hand, py_hand, owner_pid):
+        """
+        Probes crisp_fill and crisp_fast STRICTLY inside the inter-player gap between owner_pid's
+        shoulder and the opponent's inner torso boundary (excluding the opponent's own chest/arm!).
+        Prevents an opponent's moving forearm on the opponent's body from masquerading as owner_pid's
+        arm bridge during cross-screen hand interceptions.
+        Returns (ic_cov, ic_gap_px, ic_mean_fill, ic_mean_fast).
+        """
+        s = self.scale
+        p1_left = self.p1_x <= self.p2_x
+        if owner_pid == 1:
+            sh_x = self.p1_x + (34.0 * s if p1_left else -34.0 * s)
+            opp_edge_x = self.p2_x - (48.0 * s if p1_left else -48.0 * s)
+        else:
+            sh_x = self.p2_x + (-34.0 * s if p1_left else 34.0 * s)
+            opp_edge_x = self.p1_x + (48.0 * s if p1_left else -48.0 * s)
+
+        c_sh = int(np.clip(sh_x // 8, 0, self.gw - 1))
+        c_hand = int(np.clip(mx_hand // 8, 0, self.gw - 1))
+        c_edge = int(np.clip(opp_edge_x // 8, 0, self.gw - 1))
+
+        # Clamp endpoint so we never sample inside the opponent's own torso/arm region or the hand blob itself
+        step_dir = 1 if c_hand > c_sh else -1
+        c_hand_inner = c_hand - 3 * step_dir
+        if (step_dir > 0 and c_hand_inner < c_sh) or (step_dir < 0 and c_hand_inner > c_sh):
+            return 1.0, 0.0, 20.0, 10.0
+
+        if (step_dir > 0 and c_edge < c_hand_inner) or (step_dir < 0 and c_edge > c_hand_inner):
+            c_end = c_edge
+        else:
+            c_end = c_hand_inner
+
+        if (step_dir > 0 and c_end - c_sh < 3) or (step_dir < 0 and c_sh - c_end < 3):
+            return 1.0, 0.0, 20.0, 10.0
+
+        step = step_dir
+        cols = list(range(c_sh, c_end + step, step))
+        denom = float(c_hand - c_sh) if abs(c_hand - c_sh) > 0 else 1.0
+        n_cols = float(len(cols))
+        r_hand = float(py_hand) / 8.0
+        tube_r = max(2, int(round((18.0 * s) / 8.0)))
+
+        cand_sh_ys = (
+            min(self.height * 0.42, max(self.height * 0.18, py_hand * 0.25 + self.height * 0.24 * 0.75)),
+            min(self.height * 0.46, max(self.height * 0.22, py_hand * 0.55 + self.height * 0.36 * 0.45)),
+        )
+
+        best_tuple = None
+        best_rank = -1e9
+        for sh_y in cand_sh_ys:
+            r_sh = float(sh_y) / 8.0
+            hits = 0
+            cur_gap = 0
+            max_gap = 0
+            f_sum = 0.0
+            fa_sum = 0.0
+            for cx in cols:
+                t = (cx - c_sh) / denom
+                ry = int(round(r_sh + t * (r_hand - r_sh)))
+                y0 = max(0, ry - tube_r)
+                y1 = min(self.gh, ry + tube_r + 1)
+                fm = float(self.crisp_fill[y0:y1, cx].max(initial=0.0))
+                fam = float(self.crisp_fast[y0:y1, cx].max(initial=0.0))
+                if fm >= 6.0:
+                    hits += 1
+                    cur_gap = 0
+                else:
+                    cur_gap += 1
+                    if cur_gap > max_gap:
+                        max_gap = cur_gap
+                f_sum += fm
+                fa_sum += fam
+
+            cov = hits / n_cols
+            gap_px = float(max_gap * 8)
+            mf = f_sum / n_cols
+            mfa = fa_sum / n_cols
+            rank = cov * 100.0 - gap_px * 0.50 + mfa * 1.5
+            if rank > best_rank:
+                best_rank = rank
+                best_tuple = (cov, gap_px, mf, mfa)
+
+        return best_tuple
+
     def get_candidate_arm_features(self, mx_hand, py_hand):
         """
         Queries crisp shoulder geodesics (g1, g2), crisp connected-component ID & torso touch counts,
@@ -545,6 +629,18 @@ class DuelArenaTracker:
         cand["excess_g1"] = excess_g1
         cand["excess_g2"] = excess_g2
 
+        # Inter-player corridor probes (strictly excluding opponent's own torso/arm region)
+        ic_cov1, ic_gap1, ic_f1, ic_fa1 = self._inter_player_corridor(mx, py, 1)
+        ic_cov2, ic_gap2, ic_f2, ic_fa2 = self._inter_player_corridor(mx, py, 2)
+        cand["ic_cov1"] = ic_cov1
+        cand["ic_gap1"] = ic_gap1
+        cand["ic_f1"] = ic_f1
+        cand["ic_fa1"] = ic_fa1
+        cand["ic_cov2"] = ic_cov2
+        cand["ic_gap2"] = ic_gap2
+        cand["ic_f2"] = ic_f2
+        cand["ic_fa2"] = ic_fa2
+
         # Base geometric + geodesic + corridor continuity cost
         gap_c1 = excess_g1 * 18.0 * s + (1.0 - cov1) * 140.0 * s + gap1 * 1.15 + g1 * 1.8 * s
         gap_c2 = excess_g2 * 18.0 * s + (1.0 - cov2) * 140.0 * s + gap2 * 1.15 + g2 * 1.8 * s
@@ -591,8 +687,11 @@ class DuelArenaTracker:
             solid_home_arm_1 = past_sh1_toward_p2 and cov1 >= 0.85 and gap1 <= 16.0 * s and pf1 >= 20.0
             if solid_home_arm_1:
                 not_p1_home_arm = (
-                    ((pf2 >= 1.25 * pf1) and (pfa2 >= max(26.0, 2.6 * pfa1)))
-                    or (pfa2 >= max(55.0, 3.5 * pfa1))
+                    (ic_fa2 >= 10.0)
+                    and (
+                        ((pf2 >= 1.25 * pf1) and (pfa2 >= max(26.0, 2.6 * pfa1)))
+                        or (pfa2 >= max(55.0, 3.5 * pfa1))
+                    )
                 )
             elif past_sh1_toward_p2:
                 not_p1_home_arm = (pfa2 >= 1.25 * pfa1) or (cov1 < 0.72) or (gap1 >= 32.0 * s)
@@ -600,6 +699,11 @@ class DuelArenaTracker:
                 not_p1_home_arm = True
 
             req_pfa2 = 16.0 if near_p1_spine else 12.0
+            ic_ok_2 = (
+                (not near_p1_spine)
+                or (ic_fa2 >= 9.0)
+                or (ic_cov2 >= 0.92 and ic_gap2 <= 8.0 * s and ic_fa2 >= 5.0)
+            )
             bridge_geo_2 = (
                 (cov2 >= 0.72 and gap2 <= 48.0 * s)
                 or (cov2 >= 0.52 and excess_g2 <= 4.0 and touch2)
@@ -613,6 +717,7 @@ class DuelArenaTracker:
                 and gap2 <= 40.0 * s
                 and pf2 >= 34.0
                 and pfa2 >= 22.0
+                and ic_fa2 >= 8.0
                 and ((mx >= self.p1_x - 16.0 * s) if p1_left else (mx <= self.p1_x + 16.0 * s))
             )
             cand["strong_iso_override_2"] = strong_iso_override_2
@@ -622,6 +727,7 @@ class DuelArenaTracker:
                 and (touch2 or strong_iso_override_2 or (not touch1 and pfa2 >= 12.0))
                 and pf2 >= 22.0
                 and pfa2 >= req_pfa2
+                and ic_ok_2
                 and bridge_geo_2
                 and not_p1_home_arm
             ):
@@ -639,8 +745,11 @@ class DuelArenaTracker:
             solid_home_arm_2 = past_sh2_toward_p1 and cov2 >= 0.85 and gap2 <= 16.0 * s and pf2 >= 20.0
             if solid_home_arm_2:
                 not_p2_home_arm = (
-                    ((pf1 >= 1.25 * pf2) and (pfa1 >= max(28.0, 2.8 * pfa2)))
-                    or (pfa1 >= max(55.0, 3.5 * pfa2))
+                    (ic_fa1 >= 10.0)
+                    and (
+                        ((pf1 >= 1.25 * pf2) and (pfa1 >= max(28.0, 2.8 * pfa2)))
+                        or (pfa1 >= max(55.0, 3.5 * pfa2))
+                    )
                 )
             elif past_sh2_toward_p1:
                 not_p2_home_arm = (pfa1 >= 1.35 * pfa2) or (cov2 < 0.72) or (gap2 >= 32.0 * s)
@@ -648,6 +757,11 @@ class DuelArenaTracker:
                 not_p2_home_arm = True
 
             req_pfa1 = 18.0 if near_p2_spine else 12.0
+            ic_ok_1 = (
+                (not near_p2_spine)
+                or (ic_fa1 >= 9.0)
+                or (ic_cov1 >= 0.92 and ic_gap1 <= 8.0 * s and ic_fa1 >= 5.0)
+            )
             bridge_geo_1 = (
                 (cov1 >= 0.72 and gap1 <= 48.0 * s)
                 or (cov1 >= 0.55 and excess_g1 <= 4.0 and touch1)
@@ -659,6 +773,7 @@ class DuelArenaTracker:
                 and gap1 <= 40.0 * s
                 and pf1 >= 34.0
                 and pfa1 >= 22.0
+                and ic_fa1 >= 8.0
                 and ((mx <= self.p2_x + 16.0 * s) if p1_left else (mx >= self.p2_x - 16.0 * s))
             )
             cand["strong_iso_override_1"] = strong_iso_override_1
@@ -669,6 +784,7 @@ class DuelArenaTracker:
                 and (touch1 or strong_iso_override_1 or (not touch2 and pfa1 >= 12.0))
                 and pf1 >= 22.0
                 and pfa1 >= req_pfa1
+                and ic_ok_1
                 and bridge_geo_1
                 and not_p2_home_arm
             ):
@@ -707,6 +823,9 @@ class DuelArenaTracker:
 
         INF = 1e6
         cost_mat = np.full((n_sub, n_cnd), INF, dtype=np.float32)
+        mid_x = 0.5 * (self.p1_x + self.p2_x)
+        p1_left = self.p1_x <= self.p2_x
+        both_present = self.p1_has_body and self.p2_has_body
 
         for si, (ti, trk) in enumerate(sub_tracks):
             pred_x, pred_y = trk.predict(1.0 / 60.0)
@@ -722,6 +841,10 @@ class DuelArenaTracker:
 
             # Current crisp connected-component at the track's last position
             trk_cur_cc = self._lookup_cc_id(trk.mx, trk.py)
+            if trk.player_id == 1:
+                trk_on_opp_half = (trk.mx >= mid_x) if p1_left else (trk.mx <= mid_x)
+            else:
+                trk_on_opp_half = (trk.mx <= mid_x) if p1_left else (trk.mx >= mid_x)
 
             for ci, c in enumerate(filtered):
                 if used_cnd_mask & (1 << ci):
@@ -743,6 +866,57 @@ class DuelArenaTracker:
                 if trk_cur_cc > 0 and c_cc > 0 and trk_cur_cc != c_cc and raw_d > 58.0 * s and trk.missed == 0:
                     continue
 
+                # Cross-Screen Hand Interception Guards (symmetric for P1 and P2):
+                if both_present:
+                    if trk.player_id == 1:
+                        past_opp = (c["mx"] - self.p2_x) if p1_left else (self.p2_x - c["mx"])
+                        ic_cov_own, ic_gap_own, ic_fa_own = c["ic_cov1"], c["ic_gap1"], c["ic_fa1"]
+                        pfa_own = c["pfa1"]
+                        cov_opp, gap_opp, t_opp = c["cov2"], c["gap2"], c["t2_cnt"]
+                        opp_cb = c["cross_bridge_to_2"]
+                    else:
+                        past_opp = (self.p1_x - c["mx"]) if p1_left else (c["mx"] - self.p1_x)
+                        ic_cov_own, ic_gap_own, ic_fa_own = c["ic_cov2"], c["ic_gap2"], c["ic_fa2"]
+                        pfa_own = c["pfa2"]
+                        cov_opp, gap_opp, t_opp = c["cov1"], c["gap1"], c["t1_cnt"]
+                        opp_cb = c["cross_bridge_to_1"]
+
+                    # Guard A: A cross-screen track on the opponent's side cannot jump >=34px onto a moving hand
+                    # on the opponent's body whose arm bridge back to the original owner has collapsed!
+                    if (
+                        trk.crossed_cleanly
+                        and trk_on_opp_half
+                        and raw_d >= 34.0 * s
+                        and ic_cov_own < 0.65
+                        and ic_fa_own < 5.0
+                        and pfa_own < 10.0
+                        and cov_opp >= 0.90
+                        and gap_opp <= 8.0 * s
+                        and t_opp >= 40
+                    ):
+                        continue
+
+                    # Guard B: Cannot jump/continue into the opponent's far outer flank (past opp_x + 30px)
+                    # while isolated exclusively to the opponent with a dead/broken inter-player arm corridor!
+                    if iso_opp and past_opp >= 30.0 * s and (ic_fa_own < 6.0 or ic_gap_own >= 48.0 * s):
+                        continue
+
+                    # Guard C: A home-side track cannot jump >=40px onto an opponent's verified cross-screen arm
+                    # (unless the candidate sits directly on the track's own spine without strong_iso_override)!
+                    opp_sio = (
+                        c.get("strong_iso_override_2", False)
+                        if trk.player_id == 1
+                        else c.get("strong_iso_override_1", False)
+                    )
+                    own_x = self.p1_x if trk.player_id == 1 else self.p2_x
+                    if (
+                        (not trk.crossed_cleanly)
+                        and opp_cb
+                        and raw_d >= 40.0 * s
+                        and (opp_sio or abs(c["mx"] - own_x) > 52.0 * s)
+                    ):
+                        continue
+
                 vel_d = (
                     float(np.hypot(c["vx"] - trk.vx, c["vy"] - trk.vy)) * 0.045 * s
                     if trk.missed <= 2
@@ -751,9 +925,19 @@ class DuelArenaTracker:
                 own_cost = c["cost1"] if trk.player_id == 1 else c["cost2"]
                 opp_cost = c["cost2"] if trk.player_id == 1 else c["cost1"]
 
-                # Dormant tracks cannot hijack a candidate strongly owned by the opponent
+                # Dormant tracks cannot hijack a candidate strongly owned by the opponent,
+                # nor can a dormant non-crossed home track jump across mid_x onto an opponent-favored hand
                 if trk.missed >= 2 and (opp_cost + 60.0 * s < own_cost):
                     continue
+                if both_present and trk.missed >= 3 and (not trk.crossed_cleanly):
+                    c_on_opp_half = (
+                        (c["mx"] >= mid_x) if (trk.player_id == 1 and p1_left) else
+                        (c["mx"] <= mid_x) if (trk.player_id == 2 and p1_left) else
+                        (c["mx"] <= mid_x) if (trk.player_id == 1 and not p1_left) else
+                        (c["mx"] >= mid_x)
+                    )
+                    if c_on_opp_half and opp_cost < own_cost:
+                        continue
 
                 arm_pen = 0.0
                 if opp_cost + 70.0 * s < own_cost:
@@ -884,64 +1068,122 @@ class DuelArenaTracker:
             elif self.p1_has_body and not self.p2_has_body:
                 trk.llr = -10.0
             else:
+                out_vx_1 = trk.vx if p1_left else -trk.vx  # >0 = moving away from P1 toward P2
+                out_vx_2 = -trk.vx if p1_left else trk.vx  # >0 = moving away from P2 toward P1
+                past_p2 = (trk.mx - self.p2_x) if p1_left else (self.p2_x - trk.mx)
+                past_p1 = (self.p1_x - trk.mx) if p1_left else (trk.mx - self.p1_x)
+
                 if c["cross_bridge_to_2"]:
-                    # Protect an established home-side P1 track sitting right on P1's spine unless bridge is overwhelming
-                    if (
+                    # Protect an established P1 track that still has a solid arm to P1 or is retracting home to P1!
+                    is_retracting_p1 = trk.player_id == 1 and trk.crossed_cleanly and trk.llr <= -8.0 and out_vx_1 <= -150.0
+                    is_established_p1 = (
                         trk.player_id == 1
-                        and trk.home_frames >= 4
-                        and abs(trk.mx - self.p1_x) <= 44.0 * s
+                        and (
+                            (trk.home_frames >= 4 and abs(trk.mx - self.p1_x) <= 52.0 * s)
+                            or (
+                                (trk.home_frames >= 6 or trk.age >= 6)
+                                and trk.llr <= -9.0
+                                and (abs(trk.mx - self.p1_x) <= 82.0 * s or (c["cov1"] >= 0.90 and c["gap1"] <= 8.0 * s))
+                            )
+                        )
                         and not c.get("strong_iso_override_2", False)
-                    ):
-                        if c["pfa2"] >= 42.0 and c["cov2"] >= 0.80 and c["gap2"] <= 24.0 * s and (not c["iso_p1"]):
+                    )
+                    if is_retracting_p1:
+                        pass
+                    elif is_established_p1:
+                        if (
+                            c["pfa2"] >= 42.0
+                            and c["ic_fa2"] >= 16.0
+                            and c["cov2"] >= 0.85
+                            and c["gap2"] <= 16.0 * s
+                            and (not c["iso_p1"])
+                        ):
                             trk.llr = float(np.clip(max(trk.llr + 6.5, 2.5), -10.0, 10.0))
                             trk.crossed_cleanly = True
                     else:
                         trk.llr = float(np.clip(max(trk.llr + 6.5, 2.5), -10.0, 10.0))
-                        trk.crossed_cleanly = True
+                        if trk.player_id == 2 or c["ic_fa2"] >= 10.0 or (c["ic_cov2"] >= 0.65 and c.get("strong_iso_override_2", False)):
+                            trk.crossed_cleanly = True
                 elif c["cross_bridge_to_1"]:
-                    if (
+                    # Protect an established P2 track that still has a solid arm to P2 or is retracting home to P2!
+                    is_retracting_p2 = trk.player_id == 2 and trk.crossed_cleanly and trk.llr >= 8.0 and out_vx_2 <= -150.0
+                    is_established_p2 = (
                         trk.player_id == 2
-                        and trk.home_frames >= 4
-                        and abs(trk.mx - self.p2_x) <= 44.0 * s
+                        and (
+                            (trk.home_frames >= 4 and abs(trk.mx - self.p2_x) <= 52.0 * s)
+                            or (
+                                (trk.home_frames >= 6 or trk.age >= 6)
+                                and trk.llr >= 9.0
+                                and (abs(trk.mx - self.p2_x) <= 82.0 * s or (c["cov2"] >= 0.90 and c["gap2"] <= 8.0 * s))
+                            )
+                        )
                         and not c.get("strong_iso_override_1", False)
-                    ):
-                        if c["pfa1"] >= 42.0 and c["cov1"] >= 0.80 and c["gap1"] <= 24.0 * s and (not c["iso_p2"]):
+                    )
+                    if is_retracting_p2:
+                        pass
+                    elif is_established_p2:
+                        if (
+                            c["pfa1"] >= 42.0
+                            and c["ic_fa1"] >= 16.0
+                            and c["cov1"] >= 0.85
+                            and c["gap1"] <= 16.0 * s
+                            and (not c["iso_p2"])
+                        ):
                             trk.llr = float(np.clip(min(trk.llr - 6.5, -2.5), -10.0, 10.0))
                             trk.crossed_cleanly = True
                     else:
                         trk.llr = float(np.clip(min(trk.llr - 6.5, -2.5), -10.0, 10.0))
-                        trk.crossed_cleanly = True
+                        if trk.player_id == 1 or c["ic_fa1"] >= 10.0 or (c["ic_cov1"] >= 0.65 and c.get("strong_iso_override_1", False)):
+                            trk.crossed_cleanly = True
                 elif c["iso_p1"]:
                     # Candidate's crisp silhouette touches ONLY P1 and is on P1's side!
                     if trk.player_id == 1:
                         trk.llr = float(np.clip(trk.llr - 2.5, -10.0, 10.0))
                     else:
-                        if not trk.crossed_cleanly or trk.age <= 4:
+                        if (not trk.crossed_cleanly) or (trk.age <= 4 and c["ic_fa2"] < 10.0):
                             trk.llr = -3.5
-                        else:
-                            # Cleanly-crossed P2 arm: ONLY erode slowly if completely severed (gap2 >= 88px & no motion toward P2)
-                            if c["gap2"] >= 88.0 * s and c["pfa2"] < 8.0 and (not (trk.vx > 80.0 if p1_left else trk.vx < -80.0)):
-                                trk.llr = float(np.clip(trk.llr - 2.0, -10.0, 10.0))
+                        elif past_p1 >= 30.0 * s and (c["ic_fa2"] < 6.0 or c["ic_gap2"] >= 48.0 * s):
+                            # Immediate far-flank interception break: past P1's spine into P1's outer flank with no arm bridge!
+                            trk.llr = -4.5
+                            trk.crossed_cleanly = False
+                        elif (
+                            (c["gap2"] >= 88.0 * s or c["ic_gap2"] >= 80.0 * s)
+                            and c["ic_fa2"] < 5.0
+                            and out_vx_2 >= -20.0
+                        ):
+                            step_erode = 4.5 if out_vx_2 >= 80.0 else 2.0
+                            trk.llr = float(np.clip(trk.llr - step_erode, -10.0, 10.0))
+                        elif past_p1 >= 0.0 and out_vx_2 >= 150.0 and c["ic_fa2"] < 3.5 and c["ic_f2"] < 14.0:
+                            trk.llr = float(np.clip(trk.llr - 4.5, -10.0, 10.0))
                 elif c["iso_p2"]:
                     # Candidate's crisp silhouette touches ONLY P2 and is on P2's side!
                     if trk.player_id == 2:
                         trk.llr = float(np.clip(trk.llr + 2.5, -10.0, 10.0))
                     else:
-                        if not trk.crossed_cleanly or trk.age <= 4:
+                        if (not trk.crossed_cleanly) or (trk.age <= 4 and c["ic_fa1"] < 10.0):
                             trk.llr = 3.5
-                        else:
-                            # Cleanly-crossed P1 arm: ONLY erode slowly if completely severed (gap1 >= 88px & no motion toward P1)
-                            if c["gap1"] >= 88.0 * s and c["pfa1"] < 8.0 and (not (trk.vx < -80.0 if p1_left else trk.vx > 80.0)):
-                                trk.llr = float(np.clip(trk.llr + 2.0, -10.0, 10.0))
+                        elif past_p2 >= 30.0 * s and (c["ic_fa1"] < 6.0 or c["ic_gap1"] >= 48.0 * s):
+                            # Immediate far-flank interception break: past P2's spine into P2's outer flank with no arm bridge!
+                            trk.llr = 4.5
+                            trk.crossed_cleanly = False
+                        elif (
+                            (c["gap1"] >= 88.0 * s or c["ic_gap1"] >= 80.0 * s)
+                            and c["ic_fa1"] < 5.0
+                            and out_vx_1 >= -20.0
+                        ):
+                            step_erode = 4.5 if out_vx_1 >= 80.0 else 2.0
+                            trk.llr = float(np.clip(trk.llr + step_erode, -10.0, 10.0))
+                        elif past_p2 >= 0.0 and out_vx_1 >= 150.0 and c["ic_fa1"] < 3.5 and c["ic_f1"] < 14.0:
+                            trk.llr = float(np.clip(trk.llr + 4.5, -10.0, 10.0))
                 else:
                     # Connected overlap or floating forearm: gently reinforce home-side tracks without flipping cleanly-crossed arms
                     if trk.player_id == 1 and on_p1_home and c["pfa2"] < 8.0:
                         trk.llr = float(np.clip(trk.llr - 1.5, -10.0, 10.0))
                     elif trk.player_id == 2 and on_p2_home and c["pfa1"] < 8.0:
                         trk.llr = float(np.clip(trk.llr + 1.5, -10.0, 10.0))
-                    elif trk.player_id == 2 and on_p1_home and c["gap2"] >= 64.0 * s and c["pfa2"] < 5.0 and (not trk.crossed_cleanly):
+                    elif trk.player_id == 2 and on_p1_home and c["gap2"] >= 64.0 * s and c["ic_fa2"] < 5.0 and (not trk.crossed_cleanly):
                         trk.llr = float(np.clip(trk.llr - 4.5, -10.0, 10.0))
-                    elif trk.player_id == 1 and on_p2_home and c["gap1"] >= 64.0 * s and c["pfa1"] < 5.0 and (not trk.crossed_cleanly):
+                    elif trk.player_id == 1 and on_p2_home and c["gap1"] >= 64.0 * s and c["ic_fa1"] < 5.0 and (not trk.crossed_cleanly):
                         trk.llr = float(np.clip(trk.llr + 4.5, -10.0, 10.0))
 
             old_pid = trk.player_id
@@ -1000,10 +1242,14 @@ class DuelArenaTracker:
             elif self.p1_has_body and not self.p2_has_body:
                 pid = 1
             else:
-                # Hard isolated-component guard for newly spawned hands
-                if c["iso_p1"] and not c["cross_bridge_to_2"]:
+                # Honor verified cross-screen arm bridges (including strong_iso_override), then hard isolated-component guards
+                if c["cross_bridge_to_1"]:
                     pid = 1
-                elif c["iso_p2"] and not c["cross_bridge_to_1"]:
+                elif c["cross_bridge_to_2"]:
+                    pid = 2
+                elif c["iso_p1"]:
+                    pid = 1
+                elif c["iso_p2"]:
                     pid = 2
 
             # Anatomical 2-LIVE-hands-per-player cap (NEVER push an isolated home hand onto the opponent!)
@@ -1412,7 +1658,7 @@ class MetavisionHandTracker:
             halo_r = max(5, int(round((46.0 * s_px) / 8.0)))
             head_halo_r = max(4, int(round((32.0 * s_px) / 8.0)))
             for trk in self.duel_tracker.tracks:
-                if trk.missed <= 2 and trk.age >= 2 and trk.lock_strength >= 1.6 and trk.outside_frames >= 1:
+                if trk.missed <= 2 and trk.age >= 2 and trk.lock_strength >= 1.6 and (trk.outside_frames >= 1 or trk.age >= 3):
                     pred_mx, pred_py = trk.predict(dt)
                     pred_raw_x = w - pred_mx
                     hx_c = int(pred_raw_x // 8)
