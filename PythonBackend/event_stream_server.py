@@ -18,10 +18,6 @@ _WOOD_BG_CACHE = {}
 
 
 def get_light_wood_bg(height, width):
-    """
-    Generates and caches a warm light-wood plank background (RGB24) of shape (height, width, 3)
-    so the event camera feed appears on a light wooden board instead of a flat grey background.
-    """
     key = (height, width)
     if key in _WOOD_BG_CACHE:
         return _WOOD_BG_CACHE[key]
@@ -54,12 +50,6 @@ def get_light_wood_bg(height, width):
 
 
 class DuelHandTrack:
-    """
-    Persistent kinematic hand track for 1v1 mode.
-    Coordinates are in mirrored screen pixels (mx in [0, width], py in [0, height],
-    where mx=0 is screen-left under Player 1 and mx=width is screen-right under Player 2).
-    """
-
     def __init__(
         self,
         track_id,
@@ -76,7 +66,7 @@ class DuelHandTrack:
         crossed_cleanly=False,
     ):
         self.track_id = track_id
-        self.player_id = player_id  # 1 = Player 1 (Left/Cyan), 2 = Player 2 (Right/Red-Gold)
+        self.player_id = player_id
         self.mx = float(mx)
         self.py = float(py)
         self.vx = float(vx)
@@ -84,7 +74,6 @@ class DuelHandTrack:
         self.intensity = float(intensity)
         self.score = float(score)
         self.lock_strength = float(lock_strength)
-        # Signed topological ownership log-likelihood: < 0 => Player 1, > 0 => Player 2
         self.llr = (-1.0 if player_id == 1 else 1.0) * float(np.clip(lock_strength, 1.0, 8.0))
         self.age = 1
         self.missed = 0
@@ -95,7 +84,6 @@ class DuelHandTrack:
 
     def predict(self, dt):
         if self.missed >= 4:
-            # Parked / paused hand stays anchored where it stopped until it moves again
             return self.mx, self.py
         damp = 0.85 ** self.missed
         eff_dt = dt * (1 + self.missed)
@@ -103,19 +91,6 @@ class DuelHandTrack:
 
 
 class DuelArenaTracker:
-    """
-    Two-player body, crisp connected-component & multi-ray geodesic arm-bridge 4-hand tracker for 1v1 Duel Mode:
-      1. Peak-separated 2-player torso/hip tracking (min_body_sep >= 32% width) that never collapses both
-         player anchors onto a single person when only one player is in frame or moving.
-      2. Crisp short-decay (~50ms, noise-floor-rejected) silhouette Connected Components separating isolated
-         home-side hands from opponent bodies with exact topological certainty (zero lingering ghost bridges).
-      3. Multi-elevation directional arm-corridor motion probing + crisp 2D shoulder geodesic distance transform,
-         measuring immediate proximal moving-forearm energy toward each shoulder so cross-screen arms trace
-         cleanly to their true owner without hijacking the opponent's nearby hands.
-      4. Tight kinematic & component-consistent track association with clean cross-screen continuity tracking
-         so crossing hands never teleport onto the opponent's hands or flip ownership mid-slash.
-    """
-
     def __init__(self, width, height):
         self.width = float(width)
         self.height = float(height)
@@ -125,14 +100,12 @@ class DuelArenaTracker:
         self.gw2 = max(1, self.gw // 2)
         self.gh2 = max(1, self.gh // 2)
 
-        # Player 1 starts on screen-left (~26% width), Player 2 on screen-right (~76% width)
         self.p1_x = self.width * 0.26
         self.p2_x = self.width * 0.76
         self.p1_vx = 0.0
         self.p2_vx = 0.0
         self.shoulder_y = self.height * 0.34
 
-        # Slow-decaying lower-body silhouette EMA + presence EMA + crisp 50ms arm-bridge grids (gh, gw)
         self.torso_ema = np.zeros((self.gh, self.gw), dtype=np.float32)
         self.body_presence_ema = np.zeros((self.gh, self.gw), dtype=np.float32)
         self.sleeve_fill_ema = np.zeros((self.gh, self.gw), dtype=np.float32)
@@ -153,17 +126,11 @@ class DuelArenaTracker:
         self.tracks = []
         self._next_track_id = 1
 
-        # Vertical row weights favoring lower chest, waist, and hips (planted under each player)
         row_idx = np.arange(self.gh, dtype=np.float32)
         norm_y = row_idx / max(1.0, float(self.gh - 1))
         self.body_row_weights = np.clip((norm_y - 0.34) / 0.55, 0.0, 1.0) ** 1.35
 
     def _run_shoulder_geodesic_fast(self, step_cost, blk_torso, blk_fill, blk_fast, anchor_mx, is_left_player):
-        """
-        Pure-NumPy vectorized 8-neighbor Bellman-Ford geodesic distance transform on the 30x40 grid (~0.12ms).
-        Seeds ONLY on persistent torso silhouette (blk_torso, which excludes fast visiting opponent hands)
-        across the player's shoulder socket.
-        """
         s = self.scale
         gh2, gw2 = self.gh2, self.gw2
         padded = np.full((gh2 + 2, gw2 + 2), 1e5, dtype=np.float32)
@@ -236,7 +203,6 @@ class DuelArenaTracker:
         self.dist_p1 = self._run_shoulder_geodesic_fast(step_cost, blk_torso, blk_fill, blk_fast, self.p1_x, p1_left)
         self.dist_p2 = self._run_shoulder_geodesic_fast(step_cost, blk_torso, blk_fill, blk_fast, self.p2_x, not p1_left)
 
-        # Crisp connected components on noise-free silhouette (crisp_fill >= 6.0, 3x3 close bridges 1-cell hollow edges)
         cc_bin = cv2.morphologyEx((self.crisp_fill >= 6.0).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
         n_cc, cc_labels = cv2.connectedComponents(cc_bin, connectivity=8)
         self.cc_labels = cc_labels
@@ -279,12 +245,10 @@ class DuelArenaTracker:
         body_centers_mirrored=None,
     ):
         s = self.scale
-        # 1. Update lower-body EMA & non-ghosting player presence EMA (masking out fast slashing hands)
         body_obs = np.where(fast5_mirrored >= req_fast * 1.35, 0.0, np.minimum(cell_fill_mirrored, 24.0))
         self.torso_ema = 0.91 * self.torso_ema + 0.09 * body_obs
         self.body_presence_ema = 0.94 * self.body_presence_ema + 0.06 * (body_obs >= 2.5).astype(np.float32)
 
-        # Short-term 2-player presence silhouette + crisp (~50ms, ghost-free) arm-bridge grids
         self.sleeve_fill_ema = np.maximum(cell_fill_mirrored, 0.72 * self.sleeve_fill_ema)
         self.crisp_fill = np.maximum(cell_fill_mirrored, 0.42 * self.crisp_fill)
         self.crisp_fast = np.maximum(cell_fast_mirrored, 0.42 * self.crisp_fast)
@@ -295,7 +259,6 @@ class DuelArenaTracker:
             for bc_mx in body_centers_mirrored:
                 col_mass = col_mass + 5.0 * np.exp(-0.5 * ((col_coords - bc_mx) / (26.0 * s)) ** 2)
 
-        # Smooth with a torso-width (~104px) kernel so peaks sit dead-center on each player's spine
         k_smooth = max(9, int(round(13.0 * s)) | 1)
         col_mass = cv2.boxFilter(col_mass[None, :], ddepth=-1, ksize=(1, k_smooth), normalize=True)[0]
         col_x = (np.arange(self.gw, dtype=np.float32) + 0.5) * 8.0
@@ -364,7 +327,6 @@ class DuelArenaTracker:
             self.p1_vx *= 0.85
             self.p2_vx *= 0.85
 
-        # 2. Confirm 2-player vs 1-player mode using SIMULTANEOUS torso silhouettes (immune to 1-player walking trails)
         p1_c = int(self.p1_x // 8)
         p2_c = int(self.p2_x // 8)
         pres_hw = max(7, int(round((64.0 * s) / 8.0)))
@@ -390,7 +352,7 @@ class DuelArenaTracker:
             and live_h1 >= 12
             and live_h2 >= 12
         ):
-            self.two_players_timer = 420  # Confirmed 2 players present (~7s latch across quiet moments)
+            self.two_players_timer = 420
         elif self.two_players_timer > 0:
             self.two_players_timer -= 1
 
@@ -398,7 +360,6 @@ class DuelArenaTracker:
             self.p1_has_body = True
             self.p2_has_body = True
         else:
-            # Single-player in arena: lock all hands to whichever anchor holds the active body
             pres1 = float(self.body_presence_ema[hip_r0 : self.gh, c1_0:c1_1].sum()) + 0.1 * live_t1
             pres2 = float(self.body_presence_ema[hip_r0 : self.gh, c2_0:c2_1].sum()) + 0.1 * live_t2
             if pres1 >= pres2:
@@ -411,12 +372,6 @@ class DuelArenaTracker:
         self._geodesics_dirty = True
 
     def _crisp_arm_probe(self, mx_hand, py_hand, shoulder_mx):
-        """
-        Multi-elevation tight (+-18px) diagonal arm-corridor probe on the ghost-free crisp grids
-        (crisp_fill >= 6.0, crisp_fast). Tests both high (tall player) and mid (shorter player)
-        shoulder heights and returns the strongest coherent arm bridge:
-          (cov, max_gap_px, prox_fill, prox_fast, span_px)
-        """
         s = self.scale
         c_hand = int(np.clip(mx_hand // 8, 0, self.gw - 1))
         c_sh = int(np.clip(shoulder_mx // 8, 0, self.gw - 1))
@@ -431,7 +386,6 @@ class DuelArenaTracker:
         denom = float(c_sh - c_hand)
         n_cols = float(len(cols))
 
-        # Test tall-player shoulder (~0.24H) and shorter-player/level shoulder (~0.36H blended with hand y)
         cand_sh_ys = (
             min(self.height * 0.42, max(self.height * 0.18, py_hand * 0.25 + self.height * 0.24 * 0.75)),
             min(self.height * 0.46, max(self.height * 0.22, py_hand * 0.55 + self.height * 0.36 * 0.45)),
@@ -477,13 +431,6 @@ class DuelArenaTracker:
         return best_tuple
 
     def _inter_player_corridor(self, mx_hand, py_hand, owner_pid):
-        """
-        Probes crisp_fill and crisp_fast STRICTLY inside the inter-player gap between owner_pid's
-        shoulder and the opponent's inner torso boundary (excluding the opponent's own chest/arm!).
-        Prevents an opponent's moving forearm on the opponent's body from masquerading as owner_pid's
-        arm bridge during cross-screen hand interceptions.
-        Returns (ic_cov, ic_gap_px, ic_mean_fill, ic_mean_fast).
-        """
         s = self.scale
         p1_left = self.p1_x <= self.p2_x
         if owner_pid == 1:
@@ -497,7 +444,6 @@ class DuelArenaTracker:
         c_hand = int(np.clip(mx_hand // 8, 0, self.gw - 1))
         c_edge = int(np.clip(opp_edge_x // 8, 0, self.gw - 1))
 
-        # Clamp endpoint so we never sample inside the opponent's own torso/arm region or the hand blob itself
         step_dir = 1 if c_hand > c_sh else -1
         c_hand_inner = c_hand - 3 * step_dir
         if (step_dir > 0 and c_hand_inner < c_sh) or (step_dir < 0 and c_hand_inner > c_sh):
@@ -561,10 +507,6 @@ class DuelArenaTracker:
         return best_tuple
 
     def get_candidate_arm_features(self, mx_hand, py_hand):
-        """
-        Queries crisp shoulder geodesics (g1, g2), crisp connected-component ID & torso touch counts,
-        and multi-elevation directional arm-corridor metrics toward P1 and P2.
-        """
         self._ensure_geodesics_computed()
         s = self.scale
         gx2 = int(np.clip(mx_hand // 16, 0, self.gw2 - 1))
@@ -585,13 +527,6 @@ class DuelArenaTracker:
         return g1, g2, cc_id, t1_cnt, t2_cnt, probe1, probe2
 
     def _compute_owner_scores(self, cand):
-        """
-        Computes lower-is-better ownership cost (cost1, cost2) and verified cross-screen arm-bridge flags:
-          1. Exact single-player body lock when only one player is present in the arena.
-          2. Exact crisp Connected-Component isolation proof (disjoint hand component touching only 1 player).
-          3. Multi-elevation crisp arm-corridor motion proof (requires unbroken sleeve + strong immediate
-             proximal fast-moving forearm toward the reaching shoulder, never misfiring on stationary nearby hands).
-        """
         s = self.scale
         mx = cand["mx"]
         py = cand["py"]
@@ -629,7 +564,6 @@ class DuelArenaTracker:
         cand["excess_g1"] = excess_g1
         cand["excess_g2"] = excess_g2
 
-        # Inter-player corridor probes (strictly excluding opponent's own torso/arm region)
         ic_cov1, ic_gap1, ic_f1, ic_fa1 = self._inter_player_corridor(mx, py, 1)
         ic_cov2, ic_gap2, ic_f2, ic_fa2 = self._inter_player_corridor(mx, py, 2)
         cand["ic_cov1"] = ic_cov1
@@ -641,7 +575,6 @@ class DuelArenaTracker:
         cand["ic_f2"] = ic_f2
         cand["ic_fa2"] = ic_fa2
 
-        # Base geometric + geodesic + corridor continuity cost
         gap_c1 = excess_g1 * 18.0 * s + (1.0 - cov1) * 140.0 * s + gap1 * 1.15 + g1 * 1.8 * s
         gap_c2 = excess_g2 * 18.0 * s + (1.0 - cov2) * 140.0 * s + gap2 * 1.15 + g2 * 1.8 * s
 
@@ -652,7 +585,6 @@ class DuelArenaTracker:
         cost1 = 0.62 * gap_c1 + 0.38 * d1_orig
         cost2 = 0.62 * gap_c2 + 0.38 * d2_orig
 
-        # Exact Topological Disconnection Bonus: when hand's crisp silhouette component touches ONLY one player!
         on_p1_side = (mx <= mid_x + 16.0 * s) if p1_left else (mx >= mid_x - 16.0 * s)
         on_p2_side = (mx >= mid_x - 16.0 * s) if p1_left else (mx <= mid_x + 16.0 * s)
 
@@ -668,21 +600,16 @@ class DuelArenaTracker:
             cost2 -= 220.0 * s
             cost1 += 260.0 * s
 
-        # Strict Motion-Verified Cross-Screen Arm-Bridge Proof:
-        # Non-overlapping reach zones (split cleanly at mid_x) + rigid-body home-arm guard so
-        # a player's own extended arm or nearby hand never fires the opponent's cross_bridge!
         cand["cross_bridge_to_2"] = False
         cand["cross_bridge_to_1"] = False
 
         if self.p1_has_body and self.p2_has_body:
-            # Test P2 reaching onto P1's half (cross_bridge_to_2):
             in_p2_reach_zone = (
                 (self.p1_x - 32.0 * s <= mx <= mid_x + 4.0 * s)
                 if p1_left
                 else (mid_x - 4.0 * s <= mx <= self.p1_x + 32.0 * s)
             )
             near_p1_spine = abs(mx - self.p1_x) <= 52.0 * s
-            # Only compare probe2 against probe1 when probe1 actually points OPPOSITE to probe2 (well past sh1_x)!
             past_sh1_toward_p2 = (mx > sh1_x + 48.0 * s) if p1_left else (mx < sh1_x - 48.0 * s)
             solid_home_arm_1 = past_sh1_toward_p2 and cov1 >= 0.85 and gap1 <= 16.0 * s and pf1 >= 20.0
             if solid_home_arm_1:
@@ -709,8 +636,6 @@ class DuelArenaTracker:
                 or (cov2 >= 0.52 and excess_g2 <= 4.0 and touch2)
                 or (cov2 >= 0.52 and gap2 <= 56.0 * s and pf2 >= 36.0 and pfa2 >= 24.0 and touch2)
             )
-            # Only override iso_p1 when P2's own torso is motionless/invisible (< 25 crisp cells);
-            # if P2's body IS active and still disconnected from this component, it is genuinely isolated to P1!
             strong_iso_override_2 = (
                 self.total_crisp_p2_body < 25
                 and cov2 >= 0.74
@@ -734,7 +659,6 @@ class DuelArenaTracker:
                 cost2 -= 280.0 * s
                 cand["cross_bridge_to_2"] = True
 
-            # Test P1 reaching onto P2's half (cross_bridge_to_1):
             in_p1_reach_zone = (
                 (mid_x - 4.0 * s <= mx <= self.p2_x + 32.0 * s)
                 if p1_left
@@ -791,7 +715,6 @@ class DuelArenaTracker:
                 cost1 -= 280.0 * s
                 cand["cross_bridge_to_1"] = True
 
-        # Single-player presence hard gate (NEVER splits a lone player's two hands across P1 and P2!)
         if self.p2_has_body and not self.p1_has_body:
             cost1 += 950.0 * s
         elif self.p1_has_body and not self.p2_has_body:
@@ -815,7 +738,7 @@ class DuelArenaTracker:
             return False
         return (vx1 * vx2 + vy1 * vy2) > (0.80 * spd1 * spd2)
 
-    def _solve_bipartite(self, sub_tracks, filtered, used_cnd_mask, s):
+    def _solve_bipartite(self, sub_tracks, filtered, used_cnd_mask, s, dt):
         n_sub = len(sub_tracks)
         n_cnd = len(filtered)
         if n_sub == 0 or n_cnd == 0:
@@ -828,8 +751,7 @@ class DuelArenaTracker:
         both_present = self.p1_has_body and self.p2_has_body
 
         for si, (ti, trk) in enumerate(sub_tracks):
-            pred_x, pred_y = trk.predict(1.0 / 60.0)
-            # Tight realistic hand kinematics gate: eliminates impossible 100+ px cross-body teleports!
+            pred_x, pred_y = trk.predict(dt)
             if trk.missed == 0:
                 gate = 74.0 * s
             elif trk.missed == 1:
@@ -839,7 +761,6 @@ class DuelArenaTracker:
             else:
                 gate = 88.0 * s
 
-            # Current crisp connected-component at the track's last position
             trk_cur_cc = self._lookup_cc_id(trk.mx, trk.py)
             if trk.player_id == 1:
                 trk_on_opp_half = (trk.mx >= mid_x) if p1_left else (trk.mx <= mid_x)
@@ -857,16 +778,12 @@ class DuelArenaTracker:
                 c_cc = c["cc_id"]
                 iso_opp = c["iso_p2"] if trk.player_id == 1 else c["iso_p1"]
 
-                # Component Teleport Guard: a track cannot jump >46px into a disjoint crisp silhouette component
-                # that is exclusively attached to the opponent's body!
                 if iso_opp and (trk.missed >= 2 or (trk_cur_cc > 0 and c_cc > 0 and trk_cur_cc != c_cc and raw_d > 46.0 * s)):
                     continue
 
-                # Also reject large (>56px) jumps across completely disjoint components even without iso_opp
                 if trk_cur_cc > 0 and c_cc > 0 and trk_cur_cc != c_cc and raw_d > 58.0 * s and trk.missed == 0:
                     continue
 
-                # Cross-Screen Hand Interception Guards (symmetric for P1 and P2):
                 if both_present:
                     if trk.player_id == 1:
                         past_opp = (c["mx"] - self.p2_x) if p1_left else (self.p2_x - c["mx"])
@@ -881,8 +798,6 @@ class DuelArenaTracker:
                         cov_opp, gap_opp, t_opp = c["cov1"], c["gap1"], c["t1_cnt"]
                         opp_cb = c["cross_bridge_to_1"]
 
-                    # Guard A: A cross-screen track on the opponent's side cannot jump >=34px onto a moving hand
-                    # on the opponent's body whose arm bridge back to the original owner has collapsed!
                     if (
                         trk.crossed_cleanly
                         and trk_on_opp_half
@@ -896,13 +811,9 @@ class DuelArenaTracker:
                     ):
                         continue
 
-                    # Guard B: Cannot jump/continue into the opponent's far outer flank (past opp_x + 30px)
-                    # while isolated exclusively to the opponent with a dead/broken inter-player arm corridor!
                     if iso_opp and past_opp >= 30.0 * s and (ic_fa_own < 6.0 or ic_gap_own >= 48.0 * s):
                         continue
 
-                    # Guard C: A home-side track cannot jump >=40px onto an opponent's verified cross-screen arm
-                    # (unless the candidate sits directly on the track's own spine without strong_iso_override)!
                     opp_sio = (
                         c.get("strong_iso_override_2", False)
                         if trk.player_id == 1
@@ -925,8 +836,6 @@ class DuelArenaTracker:
                 own_cost = c["cost1"] if trk.player_id == 1 else c["cost2"]
                 opp_cost = c["cost2"] if trk.player_id == 1 else c["cost1"]
 
-                # Dormant tracks cannot hijack a candidate strongly owned by the opponent,
-                # nor can a dormant non-crossed home track jump across mid_x onto an opponent-favored hand
                 if trk.missed >= 2 and (opp_cost + 60.0 * s < own_cost):
                     continue
                 if both_present and trk.missed >= 3 and (not trk.crossed_cleanly):
@@ -971,11 +880,6 @@ class DuelArenaTracker:
         return best_pairs
 
     def match_and_update(self, duel_candidates, dt):
-        """
-        Two-stage matching:
-          Stage 1: Match LIVE tracks (missed <= 2) first with tight kinematic & component gates.
-          Stage 2: Match short-term paused tracks (missed >= 3) ONLY to remaining unmatched candidates.
-        """
         s = self.scale
         elbow_sep = 130.0 * s
         rigid_arm_sep = 175.0 * s
@@ -995,7 +899,6 @@ class DuelArenaTracker:
                     and c["cc_id"] == f["cc_id"]
                     and self._are_parallel_rigid_arm(c["vx"], c["vy"], f["vx"], f["vy"])
                 ):
-                    # Suppress trailing elbow peak along the same rigid outstretched arm (e.g. F0676)
                     min_sep = rigid_arm_sep
                 else:
                     min_sep = elbow_sep
@@ -1014,12 +917,12 @@ class DuelArenaTracker:
         active_sub = [(ti, t) for ti, t in enumerate(self.tracks) if t.missed <= 2]
         dormant_sub = [(ti, t) for ti, t in enumerate(self.tracks) if t.missed >= 3]
 
-        pairs_stage1 = self._solve_bipartite(active_sub, filtered, 0, s)
+        pairs_stage1 = self._solve_bipartite(active_sub, filtered, 0, s, dt)
         used_mask = 0
         for _, ci in pairs_stage1:
             used_mask |= 1 << ci
 
-        pairs_stage2 = self._solve_bipartite(dormant_sub, filtered, used_mask, s)
+        pairs_stage2 = self._solve_bipartite(dormant_sub, filtered, used_mask, s, dt)
         best_pairs = pairs_stage1 + pairs_stage2
 
         matched_trk = set()
@@ -1033,7 +936,6 @@ class DuelArenaTracker:
             trk = self.tracks[ti]
             c = filtered[ci]
 
-            prev_mx = trk.mx
             was_dormant = trk.missed >= 3
             trk.mx = float(c["mx"])
             trk.py = float(c["py"])
@@ -1050,31 +952,27 @@ class DuelArenaTracker:
             on_p1_home = (trk.mx < mid_x - 10.0 * s) if p1_left else (trk.mx > mid_x + 10.0 * s)
             on_p2_home = (trk.mx > mid_x + 10.0 * s) if p1_left else (trk.mx < mid_x - 10.0 * s)
 
-            # Track whether this hand cleanly originated on its home side before crossing mid_x
             if (trk.player_id == 1 and on_p1_home and c["touch1"]) or (
                 trk.player_id == 2 and on_p2_home and c["touch2"]
             ):
                 trk.home_frames = min(30, trk.home_frames + 1)
                 if trk.home_frames >= 2:
-                    trk.crossed_cleanly = False  # Back home on its own side
+                    trk.crossed_cleanly = False
             elif trk.home_frames >= 2:
-                # Smoothly crossed from its own home side onto the opponent's half!
                 if (trk.player_id == 1 and not on_p1_home) or (trk.player_id == 2 and not on_p2_home):
                     trk.crossed_cleanly = True
 
-            # Update topological ownership log-likelihood (llr < 0 => P1, llr > 0 => P2)
             if self.p2_has_body and not self.p1_has_body:
                 trk.llr = 10.0
             elif self.p1_has_body and not self.p2_has_body:
                 trk.llr = -10.0
             else:
-                out_vx_1 = trk.vx if p1_left else -trk.vx  # >0 = moving away from P1 toward P2
-                out_vx_2 = -trk.vx if p1_left else trk.vx  # >0 = moving away from P2 toward P1
+                out_vx_1 = trk.vx if p1_left else -trk.vx
+                out_vx_2 = -trk.vx if p1_left else trk.vx
                 past_p2 = (trk.mx - self.p2_x) if p1_left else (self.p2_x - trk.mx)
                 past_p1 = (self.p1_x - trk.mx) if p1_left else (trk.mx - self.p1_x)
 
                 if c["cross_bridge_to_2"]:
-                    # Protect an established P1 track that still has a solid arm to P1 or is retracting home to P1!
                     is_retracting_p1 = trk.player_id == 1 and trk.crossed_cleanly and trk.llr <= -8.0 and out_vx_1 <= -150.0
                     is_established_p1 = (
                         trk.player_id == 1
@@ -1105,7 +1003,6 @@ class DuelArenaTracker:
                         if trk.player_id == 2 or c["ic_fa2"] >= 10.0 or (c["ic_cov2"] >= 0.65 and c.get("strong_iso_override_2", False)):
                             trk.crossed_cleanly = True
                 elif c["cross_bridge_to_1"]:
-                    # Protect an established P2 track that still has a solid arm to P2 or is retracting home to P2!
                     is_retracting_p2 = trk.player_id == 2 and trk.crossed_cleanly and trk.llr >= 8.0 and out_vx_2 <= -150.0
                     is_established_p2 = (
                         trk.player_id == 2
@@ -1136,14 +1033,12 @@ class DuelArenaTracker:
                         if trk.player_id == 1 or c["ic_fa1"] >= 10.0 or (c["ic_cov1"] >= 0.65 and c.get("strong_iso_override_1", False)):
                             trk.crossed_cleanly = True
                 elif c["iso_p1"]:
-                    # Candidate's crisp silhouette touches ONLY P1 and is on P1's side!
                     if trk.player_id == 1:
                         trk.llr = float(np.clip(trk.llr - 2.5, -10.0, 10.0))
                     else:
                         if (not trk.crossed_cleanly) or (trk.age <= 4 and c["ic_fa2"] < 10.0):
                             trk.llr = -3.5
                         elif past_p1 >= 30.0 * s and (c["ic_fa2"] < 6.0 or c["ic_gap2"] >= 48.0 * s):
-                            # Immediate far-flank interception break: past P1's spine into P1's outer flank with no arm bridge!
                             trk.llr = -4.5
                             trk.crossed_cleanly = False
                         elif (
@@ -1156,14 +1051,12 @@ class DuelArenaTracker:
                         elif past_p1 >= 0.0 and out_vx_2 >= 150.0 and c["ic_fa2"] < 3.5 and c["ic_f2"] < 14.0:
                             trk.llr = float(np.clip(trk.llr - 4.5, -10.0, 10.0))
                 elif c["iso_p2"]:
-                    # Candidate's crisp silhouette touches ONLY P2 and is on P2's side!
                     if trk.player_id == 2:
                         trk.llr = float(np.clip(trk.llr + 2.5, -10.0, 10.0))
                     else:
                         if (not trk.crossed_cleanly) or (trk.age <= 4 and c["ic_fa1"] < 10.0):
                             trk.llr = 3.5
                         elif past_p2 >= 30.0 * s and (c["ic_fa1"] < 6.0 or c["ic_gap1"] >= 48.0 * s):
-                            # Immediate far-flank interception break: past P2's spine into P2's outer flank with no arm bridge!
                             trk.llr = 4.5
                             trk.crossed_cleanly = False
                         elif (
@@ -1176,7 +1069,6 @@ class DuelArenaTracker:
                         elif past_p2 >= 0.0 and out_vx_1 >= 150.0 and c["ic_fa1"] < 3.5 and c["ic_f1"] < 14.0:
                             trk.llr = float(np.clip(trk.llr + 4.5, -10.0, 10.0))
                 else:
-                    # Connected overlap or floating forearm: gently reinforce home-side tracks without flipping cleanly-crossed arms
                     if trk.player_id == 1 and on_p1_home and c["pfa2"] < 8.0:
                         trk.llr = float(np.clip(trk.llr - 1.5, -10.0, 10.0))
                     elif trk.player_id == 2 and on_p2_home and c["pfa1"] < 8.0:
@@ -1192,12 +1084,10 @@ class DuelArenaTracker:
                 trk.home_frames = 1 if ((trk.player_id == 1 and on_p1_home) or (trk.player_id == 2 and on_p2_home)) else 0
             trk.lock_strength = max(1.2, abs(trk.llr))
 
-        # Count live hands per player right now
         live_counts = {1: 0, 2: 0}
         for ti in matched_trk:
             live_counts[self.tracks[ti].player_id] += 1
 
-        # Age unmatched tracks with SHORT expiry (eliminates 42-frame dormant ghost landmines!)
         surviving_tracks = []
         for ti, trk in enumerate(self.tracks):
             if ti in matched_trk:
@@ -1226,7 +1116,6 @@ class DuelArenaTracker:
 
         self.tracks = surviving_tracks
 
-        # Spawn new tracks for unmatched candidates using crisp Connected Components + Verified Arm-Bridge ownership!
         for ci, c in enumerate(filtered):
             if ci in matched_cnd:
                 continue
@@ -1236,13 +1125,11 @@ class DuelArenaTracker:
             cost1, cost2 = c["cost1"], c["cost2"]
             pid = 1 if cost1 <= cost2 else 2
 
-            # Hard single-player body lock
             if self.p2_has_body and not self.p1_has_body:
                 pid = 2
             elif self.p1_has_body and not self.p2_has_body:
                 pid = 1
             else:
-                # Honor verified cross-screen arm bridges (including strong_iso_override), then hard isolated-component guards
                 if c["cross_bridge_to_1"]:
                     pid = 1
                 elif c["cross_bridge_to_2"]:
@@ -1252,7 +1139,6 @@ class DuelArenaTracker:
                 elif c["iso_p2"]:
                     pid = 2
 
-            # Anatomical 2-LIVE-hands-per-player cap (NEVER push an isolated home hand onto the opponent!)
             if live_counts[pid] >= 2:
                 other_pid = 2 if pid == 1 else 1
                 other_cost = cost2 if other_pid == 2 else cost1
@@ -1296,8 +1182,6 @@ class DuelArenaTracker:
             self.tracks.append(new_trk)
             live_counts[pid] += 1
 
-        # Emit live (missed == 0) tracks, plus 1-2 frame crossover coasting ONLY when an established fast hand
-        # is directly crossing over another currently live opposing hand.
         live_tracks = [t for t in self.tracks if t.missed == 0]
         active_now = list(live_tracks)
         for t in self.tracks:
@@ -1333,11 +1217,6 @@ class DuelArenaTracker:
 
 
 class MetavisionHandTracker:
-    """
-    Hand-only tracker built on Prophesee Metavision SDK CV algorithms (metavision_sdk_cv).
-    Supports both Solo mode (1, 2, or unlimited hands) and 1v1 Duel Mode (4 hands across 2 tracked players).
-    """
-
     def __init__(
         self,
         width,
@@ -1348,6 +1227,10 @@ class MetavisionHandTracker:
         max_hands=2,
         sway_filter=True,
         duel_mode=False,
+        tracker_type="flow",
+        ckpt_path="example/movenet/models/e97_valacc0.81209.pth",
+        movenet_conf=0.25,
+        draw_skeleton=False,
     ):
         self.width = width
         self.height = height
@@ -1355,42 +1238,79 @@ class MetavisionHandTracker:
         self.min_speed = float(np.clip(min_speed, 50.0, 800.0))
         self.min_thickness = float(np.clip(min_thickness, 100.0, 600.0))
         self.duel_mode = bool(duel_mode)
-        # In 1v1 duel mode, ignore user hand limit and track 4 hands (2 per player)
         if self.duel_mode:
             self.max_hands = 4
         else:
             self.max_hands = 0 if int(max_hands) <= 0 else int(max_hands)
         self.sway_filter = bool(sway_filter)
+        self.tracker_type = tracker_type
+        self.draw_skeleton = bool(draw_skeleton)
 
         self.gh = height // 8
         self.gw = width // 8
 
-        # Native Metavision spatiotemporal noise filter (8ms window)
-        self.activity_filter = mv_cv.ActivityNoiseFilterAlgorithm(width, height, 8000)
+        self.movenet_adapter = None
+        if self.tracker_type == "movenet":
+            from movenet_adapter import MoveEnetAdapter
+            self.movenet_adapter = MoveEnetAdapter(
+                width=width,
+                height=height,
+                ckpt_path=ckpt_path,
+                min_speed=self.min_speed,
+                min_conf=movenet_conf,
+                duel_mode=self.duel_mode,
+            )
+
+        self.reset()
+
+    def reset(self):
+        self.activity_filter = mv_cv.ActivityNoiseFilterAlgorithm(self.width, self.height, 8000)
         self.filtered_buf = self.activity_filter.get_empty_output_buffer()
 
-        # Native Metavision Sparse Optical Flow tuned for fast moving objects (hands/blades)
         self.flow_algo = mv_cv.SparseOpticalFlowAlgorithm(
-            width, height, mv_cv.SparseOpticalFlowConfigPreset.FastObjects
+            self.width, self.height, mv_cv.SparseOpticalFlowConfigPreset.FastObjects
         )
         self.flow_buf = self.flow_algo.get_empty_output_buffer()
 
-        # Full-body sway suppression state (Solo mode)
         self.body_sway_cooldown = 0
-        self.torso_x_center = width * 0.5
+        self.torso_x_center = self.width * 0.5
         self.torso_half_w = 130.0
         self.cell_ema = np.zeros((self.gh, self.gw), dtype=np.float32)
 
-        # Dedicated 2-player body & 4-hand tracker (1v1 Duel mode)
-        self.duel_tracker = DuelArenaTracker(width, height) if self.duel_mode else None
+        self.duel_tracker = DuelArenaTracker(self.width, self.height) if self.duel_mode else None
         self.duel_sway_cooldown_cols = np.zeros(self.gw, dtype=np.int32)
         self.duel_body_centers_ema = []
+
+        if self.movenet_adapter is not None:
+            self.movenet_adapter.eros.surface.fill(0.0)
+            self.movenet_adapter.prev_wrists.clear()
+            self.movenet_adapter.last_skeletons = []
+            self.movenet_adapter.frame_idx = 0
+
+    @staticmethod
+    def _fill_motion_grid(motion_grid, clusters):
+        for u, v, _, _, intensity, _ in clusters:
+            gx = int(np.clip(u * GRID_W, 0, GRID_W - 1))
+            gy = int(np.clip(v * GRID_H, 0, GRID_H - 1))
+            val = int(np.clip(intensity * 255.0, 110.0, 255.0))
+            y0 = max(0, gy - 1)
+            y1 = min(GRID_H, gy + 2)
+            x0 = max(0, gx - 1)
+            x1 = min(GRID_W, gx + 2)
+            motion_grid[y0:y1, x0:x1] = np.maximum(motion_grid[y0:y1, x0:x1], val)
 
     def process_slice(self, events, dt=0.016666):
         frame = get_light_wood_bg(self.height, self.width).copy()
         motion_grid = np.zeros((GRID_H, GRID_W), dtype=np.uint8)
 
         if events.size == 0:
+            if self.movenet_adapter is not None:
+                self.movenet_adapter.frame_idx += 1
+                if self.draw_skeleton:
+                    self.movenet_adapter.draw_debug(frame)
+                frame_BottomUp = np.ascontiguousarray(np.flipud(frame))
+                return frame_BottomUp, motion_grid, []
+
             self.cell_ema *= 0.88
             if self.body_sway_cooldown > 0:
                 self.body_sway_cooldown -= 1
@@ -1402,7 +1322,6 @@ class MetavisionHandTracker:
             frame_BottomUp = np.ascontiguousarray(np.flipud(frame))
             return frame_BottomUp, motion_grid, []
 
-        # 1. Run Metavision ActivityNoiseFilterAlgorithm on raw event buffer
         self.activity_filter.process_events(events, self.filtered_buf)
         clean_evs = self.filtered_buf.numpy()
         render_evs = clean_evs if self.denoise else events
@@ -1414,7 +1333,6 @@ class MetavisionHandTracker:
 
         n3 = cv2.boxFilter(act, ddepth=cv2.CV_16U, ksize=(3, 3), normalize=False)
 
-        # 2. Render visual frame on the light wooden background (horizontally mirrored for natural selfie view)
         if render_evs.size > 0:
             if self.denoise:
                 x = clean_evs["x"]
@@ -1439,13 +1357,19 @@ class MetavisionHandTracker:
                 frame[ry[rp], rx[rp]] = (255, 252, 240)
                 frame[ry[~rp], rx[~rp]] = (26, 14, 5)
 
+        if self.movenet_adapter is not None:
+            clusters = self.movenet_adapter.detect(clean_evs, dt)
+            if self.draw_skeleton:
+                self.movenet_adapter.draw_debug(frame)
+            frame_BottomUp = np.ascontiguousarray(np.flipud(frame))
+            self._fill_motion_grid(motion_grid, clusters)
+            return frame_BottomUp, motion_grid, clusters
+
         frame_BottomUp = np.ascontiguousarray(np.flipud(frame))
 
-        # 3. Run Metavision SparseOpticalFlowAlgorithm on denoised events
         self.flow_algo.process_events(self.filtered_buf, self.flow_buf)
         fl = self.flow_buf.numpy()
 
-        # 4. Compute 8x8 cell fill and 2D interior thickness (thick_px: >= 5 neighbors in 3x3)
         thick_px = ((act > 0) & (n3 >= 5)).astype(np.uint8)
         cell_fill = act[: gh * 8, : gw * 8].reshape(gh, 8, gw, 8).sum(axis=(1, 3)).astype(np.float32)
         cell_thick = thick_px[: gh * 8, : gw * 8].reshape(gh, 8, gw, 8).sum(axis=(1, 3)).astype(np.float32)
@@ -1455,14 +1379,12 @@ class MetavisionHandTracker:
         tot_sil = int(sil_mask.sum())
         tot_dense = int(dense_mask.sum())
 
-        # Thresholds scaled from user settings
         thick_ratio = self.min_thickness / 260.0
         speed_ratio = self.min_speed / 155.0
         req_dense = float(np.clip(12.0 * thick_ratio, 6.0, 22.0))
         req_thick = self.min_thickness
         req_fast = float(np.clip(65.0 * (0.65 * thick_ratio + 0.35 * speed_ratio), 25.0, 140.0))
 
-        # 5. Bin fast optical flow events into the 8x8 cell grid
         event_speed_cutoff = max(55.0, self.min_speed * (135.0 / 155.0))
         cell_fast = np.zeros((gh, gw), dtype=np.float32)
         cell_vx = np.zeros((gh, gw), dtype=np.float32)
@@ -1490,7 +1412,6 @@ class MetavisionHandTracker:
 
         self.cell_ema = 0.85 * self.cell_ema + 0.15 * cell_fill
 
-        # ==================== PATH A: 1v1 DUEL MODE (2 PLAYERS, 4 HANDS, SOLO-PARITY HAND-ONLY FILTER) ====================
         if self.duel_mode and self.duel_tracker is not None:
             s_px = max(0.75, float(w) / 640.0)
             duel_torso_mask = np.zeros((gh, gw), dtype=bool)
@@ -1498,10 +1419,8 @@ class MetavisionHandTracker:
             body_centers_mir = []
 
             if self.sway_filter:
-                # 1. Decay per-column sway cooldowns
                 self.duel_sway_cooldown_cols = np.maximum(0, self.duel_sway_cooldown_cols - 1)
 
-                # 2. Detect 1 or 2 upright bodies using the EXACT Solo-mode hip/chest/upper column criteria
                 r_hip0, r_hip1 = int(gh * 0.76), gh
                 r_chst0, r_chst1 = int(gh * 0.33), int(gh * 0.76)
                 r_up0, r_up1 = 0, int(gh * 0.50)
@@ -1515,7 +1434,6 @@ class MetavisionHandTracker:
                 chest_d = cv2.dilate(col_chest.astype(np.uint8)[None, :], k5)[0] > 0
                 upper_d = cv2.dilate(col_upper.astype(np.uint8)[None, :], np.ones((1, 9), dtype=np.uint8))[0] > 0
 
-                # Bridge hollow-shirt ribcage contours (up to ~64px interior gap) so each player's torso forms one solid run
                 k_bridge = np.ones((1, max(7, int(round(9.0 * s_px)))), dtype=np.uint8)
                 both_hc = cv2.morphologyEx((hip_d & chest_d).astype(np.uint8)[None, :], cv2.MORPH_CLOSE, k_bridge)[0] > 0
                 runs = []
@@ -1531,7 +1449,6 @@ class MetavisionHandTracker:
                 if in_run:
                     runs.append((r_start, gw - 1))
 
-                # Split extra-wide merged 2-player runs at the torso valley between the two players
                 split_runs = []
                 max_single_cols = max(34, int(round(40.0 * s_px)))
                 for c0, c1 in runs:
@@ -1561,44 +1478,6 @@ class MetavisionHandTracker:
                         body_centers_raw.append(cx_px)
                         body_centers_mir.append(w - cx_px)
 
-                # Update persistent body center memory (analogous to Solo mode's persistent self.torso_x_center)
-                if body_centers_raw:
-                    updated_ema = []
-                    used_prev = set()
-                    for bc in body_centers_raw:
-                        best_pi = -1
-                        best_d = 110.0 * s_px
-                        for pi, prev_bc in enumerate(self.duel_body_centers_ema):
-                            if pi not in used_prev and abs(bc - prev_bc) < best_d:
-                                best_d = abs(bc - prev_bc)
-                                best_pi = pi
-                        if best_pi >= 0:
-                            used_prev.add(best_pi)
-                            updated_ema.append(0.6 * self.duel_body_centers_ema[best_pi] + 0.4 * bc)
-                        else:
-                            updated_ema.append(bc)
-                    for pi, prev_bc in enumerate(self.duel_body_centers_ema):
-                        if pi not in used_prev and len(updated_ema) < 2:
-                            if all(abs(prev_bc - u_bc) >= 135.0 * s_px for u_bc in updated_ema):
-                                updated_ema.append(prev_bc)
-                    self.duel_body_centers_ema = updated_ema[:2]
-                elif not self.duel_body_centers_ema:
-                    self.duel_body_centers_ema = [w * 0.5]
-
-                # Populate torso/head masks & per-player sway cooldowns for detected upright bodies
-                for tx0, tx1 in split_runs:
-                    tw_cols = tx1 - tx0 + 1
-                    z0 = max(0, tx0 - int(round(10.0 * s_px)))
-                    z1 = min(gw, tx1 + int(round(10.0 * s_px)) + 1)
-                    up_cols_cnt = int((both_hc[tx0 : tx1 + 1] & upper_d[tx0 : tx1 + 1]).sum())
-                    up_sil_b = int(sil_mask[r_up0:r_up1, z0:z1].sum())
-                    bot_sil_b = int(sil_mask[r_hip0:r_hip1, z0:z1].sum())
-                    tot_sil_b = int(sil_mask[:, z0:z1].sum())
-                    tot_dense_b = int(dense_mask[:, z0:z1].sum())
-
-                    if tw_cols >= 15 and up_cols_cnt >= 8 and up_sil_b >= 75 and bot_sil_b >= 85:
-                        cx_px = 0.5 * (tx0 + tx1 + 1) * 8.0
-
                         pad_c = max(3, int(round(3.0 * s_px)))
                         b_mask = np.zeros((gh, gw), dtype=bool)
                         b_mask[int(gh * 0.26) : gh, max(0, tx0 - pad_c) : min(gw, tx1 + pad_c + 1)] = True
@@ -1608,7 +1487,6 @@ class MetavisionHandTracker:
                         b_mask[0 : int(gh * 0.37), hx0:hx1] = True
                         duel_torso_mask |= b_mask
 
-                        # Per-body heavy sway suppression scoped ONLY to torso/head columns (never muting extended arms!)
                         torso_sil_b = int(sil_mask[b_mask].sum())
                         outside_sil_b = tot_sil_b - torso_sil_b
                         is_heavy_sway_b = (
@@ -1639,6 +1517,29 @@ class MetavisionHandTracker:
                             self.duel_sway_cooldown_cols[tx0 : tx1 + 1] = np.maximum(
                                 self.duel_sway_cooldown_cols[tx0 : tx1 + 1], 7
                             )
+
+                if body_centers_raw:
+                    updated_ema = []
+                    used_prev = set()
+                    for bc in body_centers_raw:
+                        best_pi = -1
+                        best_d = 110.0 * s_px
+                        for pi, prev_bc in enumerate(self.duel_body_centers_ema):
+                            if pi not in used_prev and abs(bc - prev_bc) < best_d:
+                                best_d = abs(bc - prev_bc)
+                                best_pi = pi
+                        if best_pi >= 0:
+                            used_prev.add(best_pi)
+                            updated_ema.append(0.6 * self.duel_body_centers_ema[best_pi] + 0.4 * bc)
+                        else:
+                            updated_ema.append(bc)
+                    for pi, prev_bc in enumerate(self.duel_body_centers_ema):
+                        if pi not in used_prev and len(updated_ema) < 2:
+                            if all(abs(prev_bc - u_bc) >= 135.0 * s_px for u_bc in updated_ema):
+                                updated_ema.append(prev_bc)
+                    self.duel_body_centers_ema = updated_ema[:2]
+                elif not self.duel_body_centers_ema:
+                    self.duel_body_centers_ema = [w * 0.5]
             else:
                 self.duel_sway_cooldown_cols.fill(0)
 
@@ -1650,8 +1551,6 @@ class MetavisionHandTracker:
                 cell_fill_mir, cell_thick_mir, cell_fast_mir, fast5_mir, req_fast, dt, body_centers_mir
             )
 
-            # Build protective tracking halo around established moving hand tracks so hands crossing right in front
-            # of the opponent's chest are NEVER erased by the opponent's torso/sway mask!
             yy_grid, xx_grid = np.ogrid[:gh, :gw]
             protected_halo = np.zeros((gh, gw), dtype=bool)
             head_halo = np.zeros((gh, gw), dtype=bool)
@@ -1748,7 +1647,6 @@ class MetavisionHandTracker:
                         in_torso_zone = bool(duel_torso_mask[by, bx])
                         in_halo = bool(protected_halo[by, bx])
                         if self.sway_filter:
-                            # 1. Strict Solo-mode torso/head gate for new detections; established cross-body hands in halo keep tracking!
                             if in_torso_zone:
                                 if in_halo:
                                     if th_val < max(req_thick, 310.0) or f_val < max(req_fast, 90.0):
@@ -1757,11 +1655,9 @@ class MetavisionHandTracker:
                                     if th_val < 650.0 or f_val < 240.0 or d_val < 19.0:
                                         continue
 
-                            # 2. Exact Solo-mode lower-hip / low-elbow rejection
                             if py >= h * 0.885 and (th_val < 600.0 or f_val < 220.0):
                                 continue
 
-                            # 3. Exact Solo-mode Nose / Face / Head rejection (unless a tight live external hand halo is crossing overhead)
                             if py <= h * 0.36 and not bool(head_halo[by, bx]):
                                 by0, by1 = min(gh - 1, by + 4), min(gh, by + 22)
                                 bx0, bx1 = max(0, bx - 6), min(gw, bx + 7)
@@ -1803,18 +1699,9 @@ class MetavisionHandTracker:
                         )
 
             clusters = self.duel_tracker.match_and_update(duel_candidates, dt)
-
-            for u, v, _, _, intensity, _ in clusters:
-                gx = int(np.clip(u * GRID_W, 0, GRID_W - 1))
-                gy = int(np.clip(v * GRID_H, 0, GRID_H - 1))
-                val = int(np.clip(intensity * 255.0, 110.0, 255.0))
-                motion_grid[max(0, gy - 1) : min(GRID_H, gy + 2), max(0, gx - 1) : min(GRID_W, gx + 2)] = np.maximum(
-                    motion_grid[max(0, gy - 1) : min(GRID_H, gy + 2), max(0, gx - 1) : min(GRID_W, gx + 2)], val
-                )
-
+            self._fill_motion_grid(motion_grid, clusters)
             return frame_BottomUp, motion_grid, clusters
 
-        # ==================== PATH B: SOLO MODE (1, 2, OR UNLIMITED HANDS) ====================
         torso_col_mask = np.zeros((gh, gw), dtype=bool)
         has_upright_torso = False
 
@@ -1976,17 +1863,7 @@ class MetavisionHandTracker:
 
         selected.sort(key=lambda item: item[2])
         clusters = [(u, v, vu, vv, intensity, 0) for _, _, u, v, vu, vv, intensity in selected]
-
-        for u, v, _, _, intensity, _ in clusters:
-            gx = int(np.clip(u * GRID_W, 0, GRID_W - 1))
-            gy = int(np.clip(v * GRID_H, 0, GRID_H - 1))
-            val = int(np.clip(intensity * 255.0, 110.0, 255.0))
-            y0 = max(0, gy - 1)
-            y1 = min(GRID_H, gy + 2)
-            x0 = max(0, gx - 1)
-            x1 = min(GRID_W, gx + 2)
-            motion_grid[y0:y1, x0:x1] = np.maximum(motion_grid[y0:y1, x0:x1], val)
-
+        self._fill_motion_grid(motion_grid, clusters)
         return frame_BottomUp, motion_grid, clusters
 
 
@@ -2001,11 +1878,6 @@ def send_all(sock, data):
 
 
 def open_events_iterator_with_fallback(mode, raw_file, delta_t):
-    """
-    Opens EventsIterator for 'live', 'raw', or 'duel' (1v1).
-    In 'duel' mode, prefers the Live Event Camera if attached, and seamlessly falls back
-    to the configured .raw recording if no physical camera is plugged in.
-    """
     if mode in ("live", "duel"):
         try:
             it = EventsIterator(input_path="", delta_t=delta_t)
@@ -2025,7 +1897,22 @@ def open_events_iterator_with_fallback(mode, raw_file, delta_t):
     return it, w, h, False
 
 
-def stream_to_client(conn, mode, raw_file, delta_t, denoise, min_speed, min_thickness, max_hands, sway_filter, duel_mode):
+def stream_to_client(
+    conn,
+    mode,
+    raw_file,
+    delta_t,
+    denoise,
+    min_speed,
+    min_thickness,
+    max_hands,
+    sway_filter,
+    duel_mode,
+    tracker_type,
+    ckpt_path,
+    movenet_conf,
+    draw_skeleton,
+):
     dt_sec = delta_t / 1_000_000.0
     tracker = None
 
@@ -2047,11 +1934,17 @@ def stream_to_client(conn, mode, raw_file, delta_t, denoise, min_speed, min_thic
                 max_hands=4 if duel_mode else max_hands,
                 sway_filter=sway_filter,
                 duel_mode=duel_mode,
+                tracker_type=tracker_type,
+                ckpt_path=ckpt_path,
+                movenet_conf=movenet_conf,
+                draw_skeleton=draw_skeleton,
             )
+        else:
+            tracker.reset()
 
         print(
             f"[EventSlash Server] Streaming mode={mode} (live_hw={is_live_source}, {width}x{height}) | "
-            f"duel_1v1={duel_mode}, max_hands={tracker.max_hands}, "
+            f"tracker={tracker_type}, duel_1v1={duel_mode}, max_hands={tracker.max_hands}, "
             f"min_speed={min_speed:.0f}px/s, min_thickness={min_thickness:.0f}",
             flush=True,
         )
@@ -2103,13 +1996,17 @@ def main():
     parser.add_argument("--file", default="raw_recordings/recording_2026-10-14_11-42-46.raw")
     parser.add_argument("--port", type=int, default=5055)
     parser.add_argument("--delta-t", type=int, default=16666)
-    parser.add_argument("--denoise", type=int, default=1, help="1 to filter isolated noise pixels from frame, 0 for raw")
-    parser.add_argument("--min-speed", type=float, default=155.0, help="Minimum hand speed in px/s required to register")
-    parser.add_argument("--min-thickness", type=float, default=260.0, help="Minimum 2D hand thickness score required")
-    parser.add_argument("--max-hands", type=int, default=2, help="Maximum simultaneous hands tracked (1, 2, 4, or 0 for unlimited)")
-    parser.add_argument("--sway-filter", type=int, default=1, help="1 to suppress full-body sway & torso/head, 0 to disable")
-    parser.add_argument("--duel-mode", type=int, default=0, help="1 to enable 1v1 2-player 4-hand identity tracking")
-    parser.add_argument("--once", action="store_true", help="Exit after first client disconnects")
+    parser.add_argument("--denoise", type=int, default=1)
+    parser.add_argument("--min-speed", type=float, default=155.0)
+    parser.add_argument("--min-thickness", type=float, default=260.0)
+    parser.add_argument("--max-hands", type=int, default=2)
+    parser.add_argument("--sway-filter", type=int, default=1)
+    parser.add_argument("--duel-mode", type=int, default=0)
+    parser.add_argument("--tracker", choices=["flow", "movenet"], default="movenet")
+    parser.add_argument("--ckpt", default="example/movenet/models/e97_valacc0.81209.pth")
+    parser.add_argument("--movenet-conf", type=float, default=0.25)
+    parser.add_argument("--draw-skeleton", type=int, default=1)
+    parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -2123,7 +2020,7 @@ def main():
     server.listen(2)
     print(
         f"[EventSlash Server] Listening on 127.0.0.1:{args.port} "
-        f"(mode={args.mode}, duel_1v1={is_duel}, denoise={bool(args.denoise)})",
+        f"(mode={args.mode}, tracker={args.tracker}, duel_1v1={is_duel}, denoise={bool(args.denoise)})",
         flush=True,
     )
 
@@ -2144,6 +2041,10 @@ def main():
                     args.max_hands,
                     bool(args.sway_filter),
                     is_duel,
+                    args.tracker,
+                    args.ckpt,
+                    args.movenet_conf,
+                    bool(args.draw_skeleton),
                 )
             except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, ConnectionError):
                 print("[EventSlash Server] Client disconnected.", flush=True)

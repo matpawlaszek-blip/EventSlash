@@ -111,6 +111,7 @@ crashlytics-build.properties
 
 # ==================== PYTHON BACKEND (PYTHON & METAVISION) ====================
 PythonBackend/.venv/
+**/event_env/
 PythonBackend/__pycache__/
 **/__pycache__/
 *.pyc
